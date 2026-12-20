@@ -1,0 +1,3 @@
+// Use only with xcodebuild -xcconfig for disposable verification.
+// Each target retains a unique identifier and the project's signing settings.
+PRODUCT_BUNDLE_IDENTIFIER = com.luma.localcheck.$(PRODUCT_NAME:rfc1034identifier)

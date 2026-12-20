@@ -1,0 +1,7 @@
+.build/
+dist/
+*.xcresult
+*.trace
+.DS_Store
+*.xcuserstate
+xcuserdata/

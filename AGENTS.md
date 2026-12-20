@@ -1,0 +1,14 @@
+# Luma engineering notes
+
+Build a free, offline native Mac live wallpaper app. Read PROGRESS.md, docs/KNOWN_ISSUES.md and docs/ARCHITECTURE.md first. For any aerial work also read docs/RESEARCH.md, docs/LOCK_SCREEN.md, docs/RECOVERY.md and docs/TESTING.md.
+
+- Use the existing Luma.xcodeproj, shared Luma scheme, original automatic signing, team and sandbox. Xcode 27.3 was verified. The app targets macOS 26 with Swift 6.
+- SwiftUI and AppKit state belong on the main actor. Keep AVFoundation export and filesystem work in services or actors. Use Swift Testing and XCUIAutomation. Keep four-space indentation, localized system controls, clear names and no forced unwraps.
+- LumaApp owns WallpaperCoordinator. LibraryService manages copies and references. SwiftData owns library metadata. The desktop engine uses non-key windows and AVPlayerLooper. AerialStore reads. LockScreenEngine journals and verifies writes and restores. The CLI uses that same source.
+- Do not change Wallspace, real wallpaper assets, settings, authentication, protections or running system services in development. Test in temporary directories. A real trial requires explicit consent for the selected UUID, exact proposed operation and backup. Never select an arbitrary download, overwrite an original backup, delete reference files or clear recovery data as cache.
+- Build with Xcode BuildProject or `xcodebuild -project Luma.xcodeproj -scheme Luma -configuration Debug -destination 'platform=macOS,arch=arm64' build`.
+- Test with `xcodebuild -project Luma.xcodeproj -scheme Luma -destination 'platform=macOS,arch=arm64' -xcconfig Tools/Isolated.xcconfig -derivedDataPath .build/IsolatedData test`. Use a separate identifier for ad hoc runs. See docs/BUILD.md.
+- For an existing install, read docs/PLAYER.md and inspect with `dist/Luma.app/Contents/MacOS/Luma --audit-recovery` and `dist/luma-player`. Never install again to refresh. A signal requires explicit approval specific to the current native processes. Keep file verification, reader identity and physical confirmation separate. With screen capture prohibited, use `-only-testing:LumaTests` since the UI suite takes screenshots.
+- The layered Solstice passed repeated locks on macOS 27.0.1. See docs/RESEARCH.md. Keep Core Media sample checks before any exchange. All live approvals are spent. Verify a fresh install and restoration on an authorized disposable account next.
+- Package with `./scripts/package.sh` for the saved signing team or `./scripts/package.sh --local` for a separate local identifier with a pinned companion. Read docs/INSTALL.md before switching builds.
+- Record failures, exact test scope and pending checks in PROGRESS.md after each milestone. Prioritize verified native playback and restoration. Never publish or notarize without approval.

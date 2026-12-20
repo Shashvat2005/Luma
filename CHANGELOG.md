@@ -1,0 +1,27 @@
+# Changelog
+
+## v1.0.0-beta.1 — 21 December 2026
+
+- First source release. [Release report](docs/RELEASE-1.0.0-beta.1.md) and [installation instructions](docs/INSTALL.md).
+- Confirmed repeated native animation and a working desktop with layered Solstice on one macOS 27.0.1 Mac. Enabled three-minute preparation for new users while preserving saved preferences. Lock screen access remains off by default.
+- Added a pre-install companion signature check on macOS 27 and a direct player check from the success alert. Cancelled or denied restoration keeps desktop playback and rotation intact.
+- Added a free local package mode with a separate identifier and a pinned companion, verified signing and sandbox entitlements, bundled first-use instructions and six new regression tests.
+
+### 20 December 2026
+
+- Request hierarchical HEVC for lock movies and verify temporal metadata after repetition. Detect legacy installations missing that data before offering a player restart. Tested conversion, cancellation, a three-minute Solstice upgrade and restoration in fixtures. The initial export failed on a second lock.
+
+- Replaced the in-app Terminal command with a signed foreground Luma Player review window. A file check and a restart are separate actions. Black while locked can now be reported separately from black after unlocking. Fixed a cancelled command-line refresh sending a success notification.
+
+- Verified an actual user-installed Solstice file and found the original-sized unlinked movie still open in Apple's renderer. Added separate transaction, refresh and physical playback status, a signed recovery audit and a standalone, opt-in player diagnostic. The owner confirmed native Solstice animation after one approved refresh. A black desktop followed on unlock. Added separate unlock reporting, sample timing checks and a way to show the saved desktop without changing the lock video.
+
+- Added read-only aerial verification before opt-in, guided setup that retains the selected video, field-specific compatibility errors and diagnostics for linked macOS 27 choices. Review shows the target and original backup paths.
+- Added macOS 27 fixture, permission and conflict tests. Verified live Dubai Skyline discovery and a temporary movie replacement and restore.
+
+### 19 December 2026
+
+- Replaced the generated item list with Luma's offline SwiftData library, original icon and three original loops.
+- Added native per-display AVFoundation playback, a menu bar controller, power policies, video preparation, settings, crop, trim, favourites and playlists.
+- Added an opt-in experimental linked-aerial adapter with per-target consent, SHA-256 backup checks, atomic file exchange, transaction recovery and a separate recovery tool.
+- Fixed a startup crash by retaining the SwiftData container and addressed a first-run layout hang with inline onboarding and bounded gallery geometry.
+- Added fixture, media, persistence and UI tests, local performance tooling and DMG packaging.
