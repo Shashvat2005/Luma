@@ -61,6 +61,96 @@ struct AerialDetectionTests {
         #expect(!FileManager.default.fileExists(atPath: f.support.path))
     }
 
+    // After reselecting an aerial on macOS 27, Desktop and Idle can be
+    // independent choices. Their display options and timestamps can differ.
+    private func individual(desktop: Record, idle: Record) throws -> Record {
+        let background = try #require(desktop["Linked"] as? Record)
+        let saver = try #require(idle["Linked"] as? Record)
+        return ["Type": "individual", "Desktop": background, "Idle": saver]
+    }
+
+    @Test func matchingSeparateProjectsOn27() throws {
+        let f = try AerialFixture()
+        defer { f.cleanup() }
+        let project = try individual(desktop: linked(f.id), idle: linked(f.id, shuffle: nil))
+        try write(f, project: project, overrides: ["Spaces": ["work": ["Default": project]]])
+        let before = try Data(contentsOf: f.index)
+        let report = try AerialStore(root: f.root, majorVersion: 27).inspect()
+        #expect(report.selection?.id == f.id)
+        #expect(report.selection?.movie == f.movie)
+        #expect(report.screenSaver?.contains("Separate") == true)
+        #expect(report.shuffle?.contains("Off") == true)
+        #expect(try f.store.inspect().selection == nil) // No evidence for this layout on 26.
+        #expect(try Data(contentsOf: f.index) == before)
+        #expect(!FileManager.default.fileExists(atPath: f.support.path))
+    }
+
+    @Test(arguments: ["Desktop", "Idle"])
+    func unsafeSeparateChoiceFailsClosed(branch: String) throws {
+        let f = try AerialFixture()
+        defer { f.cleanup() }
+        let store = AerialStore(root: f.root, majorVersion: 27)
+        let pair = try individual(desktop: linked(f.id), idle: linked(f.id))
+        let badChoices: [Record] = try [
+            linked(UUID()), linked(f.id, provider: "other.provider"),
+            linked(f.id, shuffle: ["order": "random"]), linked(f.id, configuration: Data())
+        ]
+        var invalid = badChoices.compactMap { $0["Linked"] as? Record }
+        let choice: Record = ["Provider": "com.apple.wallpaper.choice.aerials",
+                              "Configuration": try plist(["assetID": f.id.uuidString])]
+        var redirected = choice
+        redirected["Files"] = ["external.mov"]
+        invalid.append(["Content": ["Choices": [choice, choice]]])
+        invalid.append(["Content": ["Choices": [redirected]]])
+        for bad in invalid + [Record()] {
+            var project = pair
+            project[branch] = bad
+            try write(f, project: project)
+            let report = try store.inspect()
+            #expect(report.selection == nil)
+            #expect(report.failure?.contains(branch) == true)
+        }
+        var incomplete = pair
+        incomplete[branch] = nil
+        try write(f, project: incomplete)
+        #expect(throws: LumaError.self) { try store.selection() }
+        var mixed = pair
+        mixed["Linked"] = pair["Desktop"]
+        try write(f, project: mixed)
+        #expect(throws: LumaError.self) { try store.selection() }
+    }
+
+    @Test func changingScreenSaverInvalidatesReviewAndPreservesBackup() async throws {
+        let f = try AerialFixture()
+        defer { f.cleanup() }
+        let store = AerialStore(root: f.root, majorVersion: 27)
+        let engine = LockScreenEngine(store: store, support: f.support)
+        try await engine.install(prepared: f.prepared, approved: store.selection())
+        let original = try Files.digest(f.backup)
+        let journal = try Data(contentsOf: f.journal)
+        let saved = try #require(try await engine.record())
+        let reviewed = try store.selection()
+        let pair = try individual(desktop: linked(f.id), idle: linked(f.id))
+        try write(f, project: pair)
+        let check = try await engine.refreshRequest(for: saved)
+        #expect(check.asset == f.id)
+        #expect(check.digest == reviewed.sha256)
+        try Data("new video".utf8).write(to: f.prepared)
+        await #expect(throws: LumaError.self) { try await engine.install(prepared: f.prepared, approved: reviewed) }
+        let fresh = try store.selection()
+        let mismatch = try individual(desktop: linked(f.id), idle: linked(UUID()))
+        try write(f, project: pair, overrides: ["Displays": ["external": mismatch]])
+        await #expect(throws: LumaError.self) { try await engine.refreshRequest(for: saved) }
+        await #expect(throws: LumaError.self) { try await engine.install(prepared: f.prepared, approved: fresh) }
+        #expect(try Data(contentsOf: f.journal) == journal)
+        #expect(try Files.digest(f.movie) == reviewed.sha256)
+        try write(f, project: pair)
+        try await engine.install(prepared: f.prepared, approved: store.selection())
+        #expect(try Files.digest(f.backup) == original)
+        try await engine.restore(confirmedID: f.id)
+        #expect(try Files.digest(f.movie) == original)
+    }
+
     @Test func recheckAfterIdleOnlyProject() throws {
         let f = try AerialFixture()
         defer { f.cleanup() }

@@ -11,7 +11,26 @@
     ],
   },
   "files": [
-    { "kind": "folder", "path": "Luma", "target-membership": [ "Luma" ] },
+    {
+      "kind": "folder",
+      "path": "Luma",
+      "target-membership": [
+        "Luma",
+      ],
+      "membership-exceptions": [
+        {
+          "target": "Luma Player",
+          "inclusions": [
+            "Assets.xcassets",
+            "Core/LockScreen/AerialPlayer.swift",
+            "Core/LockScreen/AerialStore.swift",
+            "Core/LockScreen/LockProgress.swift",
+            "Core/LockScreen/LockScreenEngine.swift",
+            "Core/LockScreen/RecoveryAudit.swift",
+          ],
+        },
+      ],
+    },
     { "kind": "folder", "path": "LumaTests", "target-membership": [ "LumaTests" ] },
     { "kind": "folder", "path": "LumaUITests", "target-membership": [ "LumaUITests" ] },
     {
@@ -21,6 +40,19 @@
         { "path": "<PRODUCTS>/Luma.app", "id": "7895E2F830D69E63005963BD", "type": "wrapper.application", "index": false },
         { "path": "<PRODUCTS>/LumaTests.xctest", "id": "7895E30730D69E65005963BD", "type": "wrapper.cfbundle", "index": false },
         { "path": "<PRODUCTS>/LumaUITests.xctest", "id": "7895E31130D69E65005963BD", "type": "wrapper.cfbundle", "index": false },
+        { "path": "<PRODUCTS>/Luma Player.app", "id": "78E68AA030D86D8C00FFFFFF", "type": "wrapper.application", "index": false, "target-membership": [ { "build-phase": "Luma/copy/Embed Luma Player", "header-preservation": "remove-on-copy" } ] },
+      ],
+    }, {
+      "kind": "folder",
+      "path": "Tools",
+      "membership-exceptions": [
+        {
+          "target": "Luma Player",
+          "inclusions": [
+            "Player.swift",
+            "PlayerApp.swift",
+          ],
+        },
       ],
     },
   ],
@@ -30,17 +62,26 @@
       "id": "7895E2F730D69E63005963BD",
       "product": "Products/Luma.app",
       "product-type": "application",
+      "dependencies": [
+        "Luma Player",
+      ],
       "build-phases": [
         "compile-sources",
         "frameworks",
         "resources",
+        {
+          "kind": "copy",
+          "name": "Embed Luma Player",
+          "bundle-base-path": "contents-directory",
+          "relative-path": "Helpers",
+        },
       ],
       "build-settings": {
         "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
         "ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME": "AccentColor",
         "CODE_SIGN_STYLE": "Automatic",
         "COMBINE_HIDPI_IMAGES": "YES",
-        "CURRENT_PROJECT_VERSION": "2",
+        "CURRENT_PROJECT_VERSION": "3",
         "DEVELOPMENT_TEAM": "HM477423U8",
         "ENABLE_APP_SANDBOX": "YES",
         "ENABLE_HARDENED_RUNTIME": "YES",
@@ -82,7 +123,7 @@
       "build-settings": {
         "BUNDLE_LOADER": "$(TEST_HOST)",
         "CODE_SIGN_STYLE": "Automatic",
-        "CURRENT_PROJECT_VERSION": "2",
+        "CURRENT_PROJECT_VERSION": "3",
         "DEVELOPMENT_TEAM": "HM477423U8",
         "GENERATE_INFOPLIST_FILE": "YES",
         "MACOSX_DEPLOYMENT_TARGET": "26.0",
@@ -112,7 +153,7 @@
       ],
       "build-settings": {
         "CODE_SIGN_STYLE": "Automatic",
-        "CURRENT_PROJECT_VERSION": "2",
+        "CURRENT_PROJECT_VERSION": "3",
         "DEVELOPMENT_TEAM": "HM477423U8",
         "GENERATE_INFOPLIST_FILE": "YES",
         "MARKETING_VERSION": "1.0.0",
@@ -124,6 +165,30 @@
         "SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY": "YES",
         "SWIFT_VERSION": "6.0",
         "TEST_TARGET_NAME": "Luma",
+      },
+    }, {
+      "name": "Luma Player",
+      "id": "78E68A9F30D86D8C00FFFFFF",
+      "product": "Products/Luma Player.app",
+      "product-type": "application",
+      "build-phases": [
+        "compile-sources",
+        "frameworks",
+        "resources",
+      ],
+      "build-settings": {
+        "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
+        "CODE_SIGN_STYLE": "Automatic",
+        "ENABLE_HARDENED_RUNTIME": "YES",
+        "EXECUTABLE_NAME": "LumaPlayer",
+        "GENERATE_INFOPLIST_FILE": "NO",
+        "INFOPLIST_FILE": "Tools/PlayerInfo.plist",
+        "MACOSX_DEPLOYMENT_TARGET": "26.0",
+        "PRODUCT_BUNDLE_IDENTIFIER": "org.luma.mac.PlayerReview",
+        "PRODUCT_NAME": "$(TARGET_NAME)",
+        "SKIP_INSTALL": "YES",
+        "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "$(inherited) LUMA_STANDALONE PLAYER_APP",
+        "SWIFT_VERSION": "6.0",
       },
     },
   ],

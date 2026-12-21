@@ -38,6 +38,8 @@ nonisolated struct AerialSelection: Equatable, Sendable {
     let movie: URL
     let sha256: String
     let downloads: Int
+    // Include the reviewed layout in equality when the engine rechecks approval.
+    var hasSeparateScreenSaver = false
 }
 
 /// A snapshot of one read-only check. Preserve partial evidence on failure.
@@ -48,6 +50,7 @@ nonisolated struct AerialDiagnostics: Sendable {
     var provider: String?
     var shuffle: String?
     var screenSaver: String?
+    var hasSeparateScreenSaver = false
     var scope: String?
     var access = String(localized: "Not checked")
     var canWriteVideos = false
@@ -123,11 +126,12 @@ nonisolated struct AerialStore: Sendable {
         guard FileManager.default.isReadableFile(atPath: index.path) else {
             throw LumaError(String(localized: "Can’t read Store/Index.plist. Select and download one Apple aerial in System Settings › Wallpaper, then grant access to the com.apple.wallpaper folder and check again."))
         }
+        let adapter = AerialProjectAdapter(majorVersion: majorVersion)
         let snapshot = try read(index)
         report.access = String(localized: "Index readable")
         let id: UUID
         do {
-            id = try LinkedAerialAdapter.selectedID(in: snapshot, report: &report)
+            id = try adapter.selectedID(in: snapshot, report: &report)
         } catch {
             // Keep the selected name visible even if another display conflicts.
             if let candidate = report.assetID { report.name = try? assetName(candidate) }
@@ -161,12 +165,15 @@ nonisolated struct AerialStore: Sendable {
         if latest != snapshot {
             var fresh = AerialDiagnostics()
             let latestID: UUID
-            do { latestID = try LinkedAerialAdapter.selectedID(in: latest, report: &fresh) }
+            do { latestID = try adapter.selectedID(in: latest, report: &fresh) }
             catch {
                 throw LumaError(String(localized: "Wallpaper settings changed during verification. \(error.localizedDescription) Check again."))
             }
             guard latestID == id else {
                 throw LumaError(String(localized: "The selected aerial changed to \(latestID.uuidString) during verification. Check again."))
+            }
+            guard fresh.hasSeparateScreenSaver == report.hasSeparateScreenSaver else {
+                throw LumaError(String(localized: "The screen saver setting changed during verification. Check again."))
             }
             report.scope = fresh.scope
             report.shuffle = fresh.shuffle
@@ -177,7 +184,8 @@ nonisolated struct AerialStore: Sendable {
         report.access = report.canWriteVideos
             ? String(localized: "Movie verified. Videos folder reports write access.")
             : String(localized: "Movie verified. No write access to the videos folder.")
-        return AerialSelection(id: id, movie: url, sha256: hash, downloads: ids.count)
+        return AerialSelection(id: id, movie: url, sha256: hash, downloads: ids.count,
+                               hasSeparateScreenSaver: report.hasSeparateScreenSaver)
     }
 
     private func read(_ url: URL) throws -> Data {
@@ -224,13 +232,14 @@ nonisolated struct AerialStore: Sendable {
     }
 }
 
-/// A linked project contains both the desktop and the automatic screen saver.
+/// A linked project or two independently verified choices can share one movie.
 /// Only wallpaper projects have authority to select an asset. Encoded options,
 /// preview entries and catalogue eligibility never select a movie.
-nonisolated enum LinkedAerialAdapter {
+private nonisolated struct AerialProjectAdapter {
+    let majorVersion: Int
     typealias Record = [String: Any]
 
-    static func selectedID(in data: Data, report: inout AerialDiagnostics) throws -> UUID {
+    func selectedID(in data: Data, report: inout AerialDiagnostics) throws -> UUID {
         let decoded: Any
         do { decoded = try PropertyListSerialization.propertyList(from: data, format: nil) }
         catch {
@@ -252,6 +261,9 @@ nonisolated enum LinkedAerialAdapter {
             }
             var local = AerialDiagnostics()
             let other = try choice(entry, path: path, report: &local)
+            guard local.hasSeparateScreenSaver == report.hasSeparateScreenSaver else {
+                throw LumaError(String(localized: "\(path) uses a different screen saver mode. Choose Automatic across all displays and Spaces."))
+            }
             guard other == id else {
                 throw LumaError(String(localized: "\(path) selects \(other.uuidString), while the global aerial is \(id.uuidString). Choose one aerial across displays and Spaces."))
             }
@@ -283,7 +295,7 @@ nonisolated enum LinkedAerialAdapter {
         return id
     }
 
-    private static func records(_ value: Any?, path: String) throws -> Record {
+    private func records(_ value: Any?, path: String) throws -> Record {
         guard let value else { return [:] }
         guard let result = value as? Record else {
             throw LumaError(String(localized: "\(path) is not a dictionary. Luma cannot verify overrides."))
@@ -291,61 +303,87 @@ nonisolated enum LinkedAerialAdapter {
         return result
     }
 
-    private static func choice(_ entry: Record, path: String, report: inout AerialDiagnostics) throws -> UUID {
+    private func choice(_ entry: Record, path: String, report: inout AerialDiagnostics) throws -> UUID {
         let type = entry["Type"] as? String ?? String(localized: "missing")
         let linked = entry["Linked"] as? Record
         let desktop = entry["Desktop"] as? Record
         let idle = entry["Idle"] as? Record
-        let project = linked ?? desktop ?? idle
-        let content = project?["Content"] as? Record
-        let choices = content?["Choices"] as? [Record]
-        let single = choices?.count == 1 ? choices?.first : nil
-        report.provider = single?["Provider"] as? String
-        let hasSeparateProject = entry["Idle"] != nil || entry["Desktop"] != nil
-        if linked != nil && !hasSeparateProject && type == "linked" {
+        if type == "linked" {
+            guard let linked else {
+                throw LumaError(String(localized: "\(path).Linked is missing or malformed. Reselect the aerial in Wallpaper settings."))
+            }
+            guard entry["Idle"] == nil, entry["Desktop"] == nil else {
+                let key = entry["Idle"] != nil ? "Idle" : "Desktop"
+                throw LumaError(String(localized: "\(path) contains both Linked and \(key). Luma cannot determine which project controls the screen saver."))
+            }
             report.screenSaver = String(localized: "Automatic (inherits wallpaper)")
-        } else if idle != nil {
-            report.screenSaver = String(localized: "Separate screen saver")
-        } else {
-            report.screenSaver = String(localized: "No verified link")
+            return try movieID(linked, path: path + ".Linked", report: &report)
         }
-        let shuffle = content?["Shuffle"]
-        let shuffled = shuffle != nil && shuffle as? String != "$null"
-        if content != nil {
-            report.shuffle = shuffled ? String(localized: "Active or unrecognized")
-                : (shuffle == nil ? String(localized: "Off (field absent)") : String(localized: "Off"))
+
+        report.screenSaver = idle == nil ? String(localized: "No verified link") : String(localized: "Separate screen saver")
+        guard majorVersion == 27, type == "individual", entry["Linked"] == nil else {
+            // Preserve the provider for troubleshooting incomplete and legacy stores.
+            let content = (desktop ?? idle ?? linked)?["Content"] as? Record
+            let choices = content?["Choices"] as? [Record]
+            if choices?.count == 1 { report.provider = choices?.first?["Provider"] as? String }
+            throw LumaError(String(localized: "\(path).Type is “\(type)”. Luma cannot verify a shared aerial. Choose a downloaded aerial and select Automatic in Wallpaper › Screen Saver."))
         }
-        let config = single?["Configuration"] as? Data
-        let values = config.flatMap { try? PropertyListSerialization.propertyList(from: $0, format: nil) as? Record }
-        if let value = values?["assetID"] as? String { report.assetID = UUID(uuidString: value) }
-        guard type == "linked" else {
-            throw LumaError(String(localized: "\(path).Type is “\(type)”. Luma needs a linked project. Choose one downloaded aerial and use Automatic under Screen Saver."))
+        guard let desktop, let idle else {
+            throw LumaError(String(localized: "\(path) needs both Desktop and Idle choices. Select Automatic in Wallpaper › Screen Saver and check again."))
         }
-        guard linked != nil else {
-            throw LumaError(String(localized: "\(path).Linked is missing or malformed. Reselect the aerial in Wallpaper settings."))
+
+        // macOS 27 can keep two explicit choices after the wallpaper changes.
+        // Only Configuration.assetID selects a movie. Appearance options can differ.
+        let desktopID = try movieID(desktop, path: path + ".Desktop", report: &report)
+        var saver = AerialDiagnostics()
+        let idleID: UUID
+        do {
+            idleID = try movieID(idle, path: path + ".Idle", report: &saver)
+        } catch {
+            report.shuffle = saver.shuffle
+            throw error
         }
-        guard !hasSeparateProject else {
-            let key = entry["Idle"] != nil ? "Idle" : "Desktop"
-            throw LumaError(String(localized: "\(path) contains both Linked and \(key). Luma cannot determine which project controls the screen saver."))
+        guard desktopID == idleID else {
+            throw LumaError(String(localized: "\(path).Desktop selects \(desktopID.uuidString) but Idle selects \(idleID.uuidString). Choose Automatic in Wallpaper › Screen Saver and check again."))
         }
-        guard let choices else { throw LumaError(String(localized: "\(path).Linked.Content.Choices is missing or invalid.")) }
-        guard !shuffled else {
-            throw LumaError(String(localized: "\(path).Linked.Content.Shuffle contains a shuffle setting. Choose an individual aerial instead of Shuffle Aerials."))
+        report.hasSeparateScreenSaver = true
+        report.screenSaver = String(localized: "Separate screen saver (same aerial)")
+        report.shuffle = String(localized: "Off for both choices")
+        return desktopID
+    }
+
+    private func movieID(_ project: Record, path: String, report: inout AerialDiagnostics) throws -> UUID {
+        guard let content = project["Content"] as? Record, let choices = content["Choices"] as? [Record] else {
+            throw LumaError(String(localized: "\(path).Content.Choices is missing or invalid."))
         }
-        guard choices.count == 1 else {
+        guard choices.count == 1, let single = choices.first else {
             throw LumaError(String(localized: "\(path) has \(choices.count) choices. Select a single aerial."))
+        }
+        report.provider = single["Provider"] as? String
+        let shuffle = content["Shuffle"]
+        let shuffled = shuffle != nil && shuffle as? String != "$null"
+        report.shuffle = shuffled ? String(localized: "Active or unrecognized")
+            : (shuffle == nil ? String(localized: "Off (field absent)") : String(localized: "Off"))
+        guard !shuffled else {
+            throw LumaError(String(localized: "\(path).Content.Shuffle contains a shuffle setting. Choose an individual aerial instead of Shuffle Aerials."))
         }
         guard report.provider == "com.apple.wallpaper.choice.aerials" else {
             let provider = report.provider ?? String(localized: "missing")
             throw LumaError(String(localized: "\(path) uses provider “\(provider)”. Select a downloaded Apple aerial in Wallpaper settings."))
         }
-        guard config != nil else { throw LumaError(String(localized: "\(path) has no binary Configuration for its aerial choice.")) }
-        guard values != nil else {
-            throw LumaError(String(localized: "\(path).Linked.Content.Choices[0].Configuration is not a valid property list dictionary."))
+        if let files = single["Files"], (files as? [Any])?.isEmpty != true {
+            throw LumaError(String(localized: "\(path) includes an unrecognized file reference. Reselect a downloaded Apple aerial."))
         }
-        guard let id = report.assetID else {
+        guard let config = single["Configuration"] as? Data else {
+            throw LumaError(String(localized: "\(path) has no binary Configuration for its aerial choice."))
+        }
+        guard let values = try? PropertyListSerialization.propertyList(from: config, format: nil) as? Record else {
+            throw LumaError(String(localized: "\(path).Content.Choices[0].Configuration is not a valid property list dictionary."))
+        }
+        guard let value = values["assetID"] as? String, let id = UUID(uuidString: value) else {
             throw LumaError(String(localized: "\(path) has no valid UUID at Configuration.assetID. Reselect the aerial and check again."))
         }
+        report.assetID = id
         return id
     }
 }

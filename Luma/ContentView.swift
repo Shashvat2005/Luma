@@ -145,6 +145,17 @@ struct Sidebar: View {
             }
         }
         .listStyle(.sidebar)
+        .safeAreaInset(edge: .top, alignment: .leading, spacing: 0) {
+            HStack(spacing: 6) {
+                Image(nsImage: LumaIcon.image)
+                    .resizable()
+                    .frame(width: 36, height: 36)
+                    .accessibilityHidden(true)
+                Text("Luma").font(.headline)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+        }
         .overlay(alignment: .bottom) {
             if let current = model.current {
                 HStack(spacing: 9) {

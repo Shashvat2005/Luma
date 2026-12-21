@@ -8,29 +8,40 @@ import UniformTypeIdentifiers
 enum PlayerCompanion {
     nonisolated static let identifier = "org.luma.mac.PlayerReview"
 
+    nonisolated static func embedded(in host: URL) -> URL {
+        host.appending(path: "Contents/Helpers/Luma Player.app", directoryHint: .isDirectory)
+    }
+
+    /// Xcode's other build products are outside the host sandbox. Prefer
+    /// the copy sealed inside Luma, even when another player is registered.
+    nonisolated static func verifiedPlayer(in host: URL, alternatives: [URL] = []) -> URL? {
+        let candidates = [embedded(in: host)] + alternatives
+        return candidates.first { signatureStatus($0, host: host) == errSecSuccess }
+    }
+
     @MainActor
     static func locate() async throws -> FileAccess {
         let host = Bundle.main.bundleURL
         let sibling = host.deletingLastPathComponent().appending(path: "Luma Player.app")
         let installed = NSWorkspace.shared.urlForApplication(withBundleIdentifier: identifier)
-        let candidates = [sibling, URL(filePath: "/Applications/Luma Player.app"), installed].compactMap { $0 }
+        let alternatives = [sibling, URL(filePath: "/Applications/Luma Player.app"), installed].compactMap { $0 }
         let suggested = await Task.detached {
-            candidates.first { signatureStatus($0, host: host) == errSecSuccess }
+            verifiedPlayer(in: host, alternatives: alternatives)
         }.value
         try Task.checkCancellation()
         let target: URL
         if let suggested {
             target = suggested
         } else {
-            // A development build on the Desktop may not have access to its
-            // sibling. A user-selected application must pass the same check.
+            // Older packages used a separate companion. A picker grant never
+            // substitutes for code-signature verification.
             let panel = NSOpenPanel()
-            panel.directoryURL = host.deletingLastPathComponent()
+            panel.directoryURL = URL(filePath: "/Applications", directoryHint: .isDirectory)
             panel.allowedContentTypes = [.applicationBundle]
             panel.allowsMultipleSelection = false
             panel.canCreateDirectories = false
             panel.prompt = String(localized: "Check Player")
-            panel.message = String(localized: "Select Luma Player.app from the same package as Luma. If it’s missing, install both apps in Applications, then try again. This checks the signature only.")
+            panel.message = String(localized: "Luma couldn’t verify its built-in player. If you have a matching Luma Player.app, select it here. Otherwise cancel and rebuild or reinstall Luma. No wallpaper changes will be made by this check.")
             guard await panel.begin() == .OK, let chosen = panel.url else { throw CancellationError() }
             target = chosen
         }
@@ -42,10 +53,13 @@ enum PlayerCompanion {
     @MainActor
     static func verify(_ access: FileAccess) async throws {
         let host = Bundle.main.bundleURL
+        guard access.url.standardizedFileURL.path != host.standardizedFileURL.path else {
+            throw LumaError(String(localized: "You selected Luma itself. Choose Luma Player.app or rebuild the Luma scheme in Xcode."))
+        }
         let status = await Task.detached { signatureStatus(access.url, host: host) }.value
         try Task.checkCancellation()
         guard status == errSecSuccess else {
-            throw LumaError(String(localized: "Luma couldn’t verify this copy of Luma Player. Use the two apps from the same signed disk image. Your video is still in place."))
+            throw LumaError(String(localized: "Luma couldn’t verify this copy of Luma Player (status \(status)). Rebuild the Luma scheme in Xcode or reinstall Luma from a matching package. This check didn’t change your video."))
         }
     }
 

@@ -1,5 +1,10 @@
 # Roadmap
 
+## Implemented in v1.0.0-beta.2
+
+- [x] Embed the player in the Xcode app, match older verified readers and validate separate desktop and screen saver selections on macOS 27.
+- [x] Show the new logo, verify the running Debug icon and include the lock screen guide and recovery tools in the DMG.
+
 ## Implemented in v1.0.0-beta.1
 
 - [x] Project and environment inspection, source research, candidate linked-aerial schema and isolated recovery tests.

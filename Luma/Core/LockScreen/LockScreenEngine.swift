@@ -1,6 +1,14 @@
 import Foundation
 import Darwin
 
+/// Evidence for a file Luma actually verified after atomic exchange. A native
+/// reader can stay on that inode across multiple installs and a restore.
+nonisolated struct DisplacedMovie: Codable, Equatable, Sendable {
+    static let limit = 8
+    let stagingID: UUID
+    let identity: MovieIdentity
+}
+
 nonisolated struct WallpaperBackup: Codable, Sendable {
     enum Phase: String, Codable { case installing, installed, restoring, restored }
     let id: UUID
@@ -9,6 +17,8 @@ nonisolated struct WallpaperBackup: Codable, Sendable {
     var replacement: String
     var phase: Phase
     var stagingID: UUID
+    // A missing history is valid for original installations.
+    var displaced: [DisplacedMovie]?
 }
 
 /// The app and standalone recovery tool share these exact checks and paths.
@@ -74,7 +84,8 @@ actor LockScreenEngine {
         }
         guard selected.sha256 == digest, try MovieIdentity.read(url) == before,
               try Files.digest(journal) == audit.journalDigest else { throw conflict }
-        return RefreshRequest(asset: selected.id, digest: digest, identity: before, stagingID: expected.stagingID)
+        return RefreshRequest(asset: selected.id, digest: digest, identity: before,
+                              stagingID: audit.record.stagingID, displaced: audit.record.displaced ?? [])
     }
 
     typealias Progress = @Sendable (LockStage) -> Void
@@ -113,6 +124,9 @@ actor LockScreenEngine {
             progress(.backupVerified)
             var entry = WallpaperBackup(id: selection.id, original: original, previous: selection.sha256,
                                         replacement: digest, phase: .installing, stagingID: UUID())
+            if let old, old.id == entry.id, old.original == original {
+                entry.displaced = old.displaced
+            }
             try save(entry)
             try exchange(&entry, source: prepared, expected: digest, current: selection.sha256, approved: approved, progress: progress)
         }
@@ -179,10 +193,15 @@ actor LockScreenEngine {
             throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
         }
         progress(approved == nil ? .restored : .installed)
-        guard try Files.digest(tmp) == current, try Files.digest(target) == expected else {
+        let displaced = try MovieIdentity.read(tmp)
+        guard try Files.digest(tmp) == current, try Files.digest(target) == expected,
+              try MovieIdentity.read(tmp) == displaced else {
             // Keep both files for recovery if a concurrent writer won the race.
             throw conflict
         }
+        var history = entry.displaced ?? []
+        history.append(DisplacedMovie(stagingID: entry.stagingID, identity: displaced))
+        entry.displaced = Array(history.suffix(DisplacedMovie.limit))
         try fm.removeItem(at: tmp)
         entry.phase = approved == nil ? .restored : .installed
         try save(entry)

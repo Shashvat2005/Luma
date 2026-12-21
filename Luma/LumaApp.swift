@@ -7,10 +7,12 @@ enum LumaEntryPoint {
     @MainActor static func main() {
         if CommandLine.arguments.dropFirst().elementsEqual(["--audit-player"]) {
             let host = Bundle.main.bundleURL
-            let sibling = host.deletingLastPathComponent().appending(path: "Luma Player.app")
-            let status = PlayerCompanion.signatureStatus(sibling, host: host)
-            let readable = FileManager.default.isReadableFile(atPath: sibling.appending(path: "Contents/Info.plist").path)
-            print("siblingReadable=\(readable) signatureStatus=\(status)")
+            // Audit the actual bundled product, without launching the player
+            // or silently passing because a different copy is installed.
+            let player = PlayerCompanion.embedded(in: host)
+            let status = PlayerCompanion.signatureStatus(player, host: host)
+            let readable = FileManager.default.isReadableFile(atPath: player.appending(path: "Contents/Info.plist").path)
+            print("embeddedReadable=\(readable) signatureStatus=\(status)")
             exit(status == 0 ? EXIT_SUCCESS : EXIT_FAILURE)
         }
         if CommandLine.arguments.dropFirst().elementsEqual(["--audit-original-video"]) {
@@ -79,14 +81,44 @@ struct LumaApp: App {
                     .keyboardShortcut(",")
             }
         }
-        MenuBarExtra("Luma", systemImage: "sun.horizon.fill", isInserted: $model.preferences.menuBar) {
+        MenuBarExtra(isInserted: $model.preferences.menuBar) {
             PlaybackMenu(model: model)
+        } label: {
+            Image(nsImage: LumaIcon.menuBar)
+                .renderingMode(.original)
+                .accessibilityLabel("Luma")
         }
     }
 }
 
+@MainActor
+enum LumaIcon {
+    static let image = Bundle.main.image(forResource: "AppIcon")
+        ?? NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
+
+    // MenuBarExtra uses the image’s intrinsic point size. Keep the full-size
+    // bundle image unchanged for the sidebar and Dock.
+    static let menuBar: NSImage = {
+        let small = NSImage(size: NSSize(width: 20, height: 20), flipped: false) { rect in
+            image.draw(in: rect)
+            return true
+        }
+        small.isTemplate = false
+        return small
+    }()
+}
+
 final class AppDelegate: NSObject, NSApplicationDelegate {
     weak var model: WallpaperCoordinator?
+
+    #if DEBUG
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        // Xcode reuses the same product path between builds. Use this build’s
+        // artwork directly without touching macOS icon caches or other apps.
+        NSApp.applicationIconImage = LumaIcon.image
+    }
+    #endif
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func applicationWillTerminate(_ notification: Notification) { model?.shutdown() }
 }

@@ -1,5 +1,14 @@
 # Changelog
 
+## v1.0.0-beta.2 — 21 December 2026
+
+- Recognize a reselected macOS 27 aerial when the desktop and screen saver independently select the same movie. Reject conflicting settings and require a fresh review if the screen saver mode changes.
+- Luma and its embedded player share the new silk L app icon. The Xcode Debug build loads the Dock icon directly. The sidebar and menu bar also display the logo.
+- Recognize an older verified wallpaper still open across several installations and restoration. Retain up to eight verified exchanges for the same asset and backup, reject mixed readers and explain individual check failures. Legacy journals remain readable.
+- Xcode Run now builds and signs Luma Player and embeds it inside Luma. Check Wallpaper Player finds the built-in copy first. The existing signed companion fallback remains available for older installations.
+- Added a regression test for the embedded executable, inspection URL and signature requirement. Local packaging pins the same player that Xcode embedded.
+- Added [instructions.md](docs/instructions.md) to the disk image and checked the packaged icons, signatures and entitlements. See the [beta 2 release report](docs/RELEASE-1.0.0-beta.2.md).
+
 ## v1.0.0-beta.1 — 21 December 2026
 
 - First source release. [Release report](docs/RELEASE-1.0.0-beta.1.md) and [installation instructions](docs/INSTALL.md).

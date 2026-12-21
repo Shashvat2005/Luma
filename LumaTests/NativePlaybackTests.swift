@@ -203,6 +203,116 @@ struct NativePlaybackTests {
         #expect(!review.matches(restoredMovie, restoredID, replacement, now: now))
     }
 
+    @Test func rendererRetainsFirstCustomMovieAcrossTwoChangesAndRestore() async throws {
+        let f = try AerialFixture()
+        defer { f.cleanup() }
+        let engine = f.engine
+        let original = try f.store.selection()
+        try await engine.install(prepared: f.prepared, approved: original)
+        let solstice = try MovieIdentity.read(f.movie)
+        let handle = try FileHandle(forReadingFrom: f.movie)
+        defer { try? handle.close() }
+        try Data("second movie".utf8).write(to: f.prepared)
+        try await engine.install(prepared: f.prepared, approved: f.store.selection())
+        let firstSwap = try #require(try await engine.record())
+        try Data("third movie".utf8).write(to: f.prepared)
+        try await engine.install(prepared: f.prepared, approved: f.store.selection())
+        let latest = try #require(try await f.engine.record())
+        #expect(latest.stagingID != firstSwap.stagingID)
+        #expect(try handle.readToEnd() == Data("after".utf8))
+        let before = try Files.digest(f.journal)
+        let request = try await f.engine.refreshRequest(for: latest)
+        let url = try #require(request.reviewURL())
+        let review = try #require(PlayerReview(url))
+        #expect(!url.absoluteString.contains(firstSwap.stagingID.uuidString))
+        #expect(try Files.digest(f.journal) == before)
+        let live = try f.store.selection()
+        func reader(_ id: UUID, _ identity: MovieIdentity) -> AerialPlayer.Reader {
+            .init(pid: 101, descriptor: 6, identity: identity, links: 0, filename: ".luma-\(id.uuidString).tmp")
+        }
+        var player = AerialPlayer(agents: [100], renderers: [101],
+            readers: [reader(firstSwap.stagingID, solstice)])
+        #expect(review.matches(live, request.identity, player))
+        let otherInode = MovieIdentity(device: solstice.device, inode: solstice.inode + 999, bytes: solstice.bytes)
+        var wrong = player
+        wrong.readers = [reader(firstSwap.stagingID, otherInode)]
+        #expect(review.mismatch(live, request.identity, wrong) == .unknownExchange)
+        wrong.readers = [reader(UUID(), solstice)]
+        #expect(review.mismatch(live, request.identity, wrong) == .unknownExchange)
+        let second = try #require(latest.displaced?.last)
+        wrong.readers = player.readers + [reader(second.stagingID, second.identity)]
+        #expect(review.mismatch(live, request.identity, wrong) == .ambiguous)
+        #expect(wrong.refreshTargets(movie: f.movie, identity: request.identity) == nil)
+        #expect(review.mismatch(live, request.identity, AerialPlayer()) == .unavailable)
+
+        let shortened = try #require(URL(string: url.absoluteString.split(separator: ".").dropLast().joined(separator: ".")))
+        let altered = try #require(PlayerReview(shortened))
+        #expect(altered.mismatch(live, request.identity, player) == .selectionChanged)
+        try await engine.restore(confirmedID: f.id)
+        let restored = try #require(try await f.engine.record())
+        let retry = try await f.engine.refreshRequest(for: restored)
+        let restoreURL = try #require(retry.reviewURL())
+        let restoreCheck = try #require(PlayerReview(restoreURL))
+        #expect(restoreCheck.matches(original, retry.identity, player))
+        #expect(!review.matches(original, retry.identity, player))
+        #expect(try Files.digest(f.backup) == original.sha256)
+        player.readers = [reader(restored.stagingID, request.identity)]
+        #expect(restoreCheck.matches(original, retry.identity, player))
+    }
+
+    @Test func originalJournalDoesNotAssumeAnUnknownReaderIsSafe() async throws {
+        let f = try AerialFixture()
+        defer { f.cleanup() }
+        let engine = f.engine
+        let before = try MovieIdentity.read(f.movie)
+        try await engine.install(prepared: f.prepared, approved: f.store.selection())
+        var record = try #require(try await engine.record())
+        record.displaced = nil
+        try JSONEncoder().encode(record).write(to: f.journal, options: .atomic)
+        let saved = try #require(try await engine.record())
+        let request = try await engine.refreshRequest(for: saved)
+        let url = try #require(request.reviewURL())
+        let review = try #require(PlayerReview(url))
+        let current = try f.store.selection()
+        func observed(_ staging: UUID) -> AerialPlayer {
+            AerialPlayer(agents: [12], renderers: [34], readers: [
+                .init(pid: 34, descriptor: 7, identity: before, links: 0, filename: ".luma-\(staging.uuidString).tmp")
+            ])
+        }
+        #expect(review.matches(current, request.identity, observed(saved.stagingID)))
+        #expect(review.mismatch(current, request.identity, observed(UUID())) == .unknownExchange)
+        try await engine.restore(confirmedID: f.id)
+        #expect(try Files.digest(f.movie) == saved.original)
+    }
+
+    @Test func historyIsBoundedAndDoesNotCrossAerials() async throws {
+        let f = try AerialFixture()
+        defer { f.cleanup() }
+        let engine = f.engine
+        for value in 0...DisplacedMovie.limit {
+            try Data("version \(value)".utf8).write(to: f.prepared)
+            try await engine.install(prepared: f.prepared, approved: f.store.selection())
+        }
+        let entry = try #require(try await engine.record())
+        #expect(entry.displaced?.count == DisplacedMovie.limit)
+        let request = try await engine.refreshRequest(for: entry)
+        let url = try #require(request.reviewURL())
+        #expect(PlayerReview(url) != nil)
+        let long = try #require(URL(string: url.absoluteString + "." + String(repeating: "0", count: 64)))
+        #expect(PlayerReview(long) == nil)
+        try await engine.restore(confirmedID: f.id)
+        let otherID = UUID()
+        try f.select(otherID)
+        try Data("another aerial".utf8).write(to: f.store.movie(otherID))
+        try JSONSerialization.data(withJSONObject: ["assets": [["id": otherID.uuidString]]])
+            .write(to: f.root.appending(path: "aerials/manifest/entries.json"))
+        try await engine.install(prepared: f.prepared, approved: f.store.selection())
+        let other = try #require(try await engine.record())
+        #expect(other.id == otherID)
+        #expect(other.displaced?.count == 1)
+        #expect(other.displaced?.first?.stagingID == other.stagingID)
+    }
+
     @Test func oldExportCannotOfferRefreshOrConsumeOldReceipt() {
         let request = RefreshRequest(asset: UUID(), digest: "example",
                                      identity: MovieIdentity(device: 1, inode: 30, bytes: 18))

@@ -14,9 +14,18 @@ Quit Luma. In Finder use Go → Go to Folder. For the original bundle identifier
 ~/Library/Containers/com.shashvatgarg.Luma/Data/Library/Application Support/Luma
 ```
 
-For a package built with `./scripts/package.sh --local`, replace `com.shashvatgarg.Luma` with `org.luma.local.Luma` in the path and command below. Always use the container of the build that installed the movie.
+For the downloadable beta 2 DMG or a package built with `./scripts/package.sh --local`, the support folder is `~/Library/Containers/org.luma.local.Luma/Data/Library/Application Support/Luma`. Always use the container of the build that installed the movie.
 
-Find Recovery/transaction.json there. Verify the id and original checksum. The backup is `Backups/OriginalAerials/<id>.mov`. Keep a separate copy of the journal and backup. From the project directory run the following with the actual recorded UUID in place of UUID.
+Find Recovery/transaction.json there. Verify the id and original checksum. The backup is `Backups/OriginalAerials/<id>.mov`. Keep a separate copy of the journal and backup. In either command below, replace UUID with the exact recorded ID. Only type RESTORE if the movie path and backup checksum match.
+
+For the downloadable beta 2, mount the original image and run its recovery tool in Terminal. If Finder mounted the volume with a different name, adjust the path to that volume.
+
+```sh
+support="$HOME/Library/Containers/org.luma.local.Luma/Data/Library/Application Support/Luma"
+"/Volumes/Luma/luma-recover" "$support" UUID
+```
+
+For the team-signed Xcode build, run this from the project directory.
 
 ```sh
 support="$HOME/Library/Containers/com.shashvatgarg.Luma/Data/Library/Application Support/Luma"

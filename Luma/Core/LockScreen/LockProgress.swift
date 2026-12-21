@@ -32,15 +32,17 @@ nonisolated struct RefreshRequest: Equatable, Sendable {
     let identity: MovieIdentity
     let challenge = UUID()
     var stagingID: UUID?
+    var displaced: [DisplacedMovie] = []
 
     // Only an acknowledgement of an open file. Never authorizes a write,
     // starts a process or confirms what the user saw on the lock screen.
     static let notification = Notification.Name("Luma.AerialPlayerOpened.v1")
 
     func reviewURL(now: Date = .now) -> URL? {
-        guard let stagingID else { return nil }
+        guard let stagingID, displaced.count <= DisplacedMovie.limit else { return nil }
+        let proofs = displaced.map { PlayerReview.proof(for: $0, challenge: challenge) }
         return PlayerReview(challenge: challenge, stagingID: stagingID, created: Int(now.timeIntervalSince1970),
-                            asset: asset, digest: digest, identity: identity).url
+                            asset: asset, digest: digest, identity: identity, proofs: proofs).url
     }
 }
 
@@ -51,30 +53,50 @@ nonisolated struct PlayerReview: Equatable, Sendable {
     let stagingID: UUID
     let created: Int
     private let fingerprint: String
+    private let proofs: [String]
 
-    init(challenge: UUID, stagingID: UUID, created: Int, asset: UUID, digest: String, identity: MovieIdentity) {
-        self.challenge = challenge
-        self.stagingID = stagingID
-        self.created = created
-        let fields = [challenge.uuidString, stagingID.uuidString, String(created), asset.uuidString,
-                      digest, String(identity.device), String(identity.inode), String(identity.bytes)]
-        fingerprint = SHA256.hash(data: Data(fields.joined(separator: "|").utf8))
+    private static func hash(_ fields: [String]) -> String {
+        SHA256.hash(data: Data(fields.joined(separator: "|").utf8))
             .map { String(format: "%02x", $0) }.joined()
     }
 
+    // Bind each past exchange to this inspection without sending old file
+    // names, paths or inode numbers through Launch Services.
+    fileprivate static func proof(for movie: DisplacedMovie, challenge: UUID) -> String {
+        let file = movie.identity
+        return hash([challenge.uuidString, movie.stagingID.uuidString, String(file.device),
+                     String(file.inode), String(file.bytes)])
+    }
+
+    fileprivate init(challenge: UUID, stagingID: UUID, created: Int, asset: UUID, digest: String,
+                     identity: MovieIdentity, proofs: [String]) {
+        self.challenge = challenge
+        self.stagingID = stagingID
+        self.created = created
+        self.proofs = proofs
+        let fields = [challenge.uuidString, stagingID.uuidString, String(created), asset.uuidString,
+                      digest, String(identity.device), String(identity.inode), String(identity.bytes)]
+        fingerprint = Self.hash(fields + proofs)
+    }
+
     var url: URL? {
-        URL(string: "luma-player://inspect/\(challenge.uuidString)/\(stagingID.uuidString)/\(created)/\(fingerprint)")
+        let values = ([fingerprint] + proofs).joined(separator: ".")
+        return URL(string: "luma-player://inspect/\(challenge.uuidString)/\(stagingID.uuidString)/\(created)/\(values)")
     }
 
     init?(_ input: URL, now: Date = .now) {
+        guard input.absoluteString.utf8.count <= 1024 else { return nil }
         let parts = input.pathComponents
         guard parts.count == 5, let challenge = UUID(uuidString: parts[1]),
-              let staging = UUID(uuidString: parts[2]), let created = Int(parts[3]),
-              parts[4].utf8.count == 64, parts[4].allSatisfy(\.isHexDigit) else { return nil }
+              let staging = UUID(uuidString: parts[2]), let created = Int(parts[3]) else { return nil }
+        let values = parts[4].split(separator: ".", omittingEmptySubsequences: false)
+        guard let first = values.first, values.count <= DisplacedMovie.limit + 1,
+              values.allSatisfy({ $0.utf8.count == 64 && $0.allSatisfy(\.isHexDigit) }) else { return nil }
         self.challenge = challenge
         stagingID = staging
         self.created = created
-        fingerprint = parts[4]
+        fingerprint = String(first)
+        proofs = values.dropFirst().map(String.init)
         guard input.absoluteString == url?.absoluteString, isFresh(at: now) else { return nil }
     }
 
@@ -82,16 +104,51 @@ nonisolated struct PlayerReview: Equatable, Sendable {
         (0...120).contains(now.timeIntervalSince1970 - Double(created))
     }
 
+    nonisolated enum Mismatch: LocalizedError {
+        case expired, selectionChanged, unknownExchange, ambiguous, unavailable
+
+        var errorDescription: String? {
+            switch self {
+            case .expired:
+                String(localized: "The two-minute check expired. Start a new check in Luma.")
+            case .selectionChanged:
+                String(localized: "The selected aerial or installed file changed during the check. Verify the selection again in Luma.")
+            case .unknownExchange:
+                String(localized: "macOS is holding an older movie that Luma can’t match to a recorded change. Nothing was restarted. Leave the video installed. After saving your work, log out and back in to reload the wallpaper.")
+            case .ambiguous:
+                String(localized: "The open wallpaper files don’t identify a single movie. Nothing was restarted. Check your aerial and displays in System Settings.")
+            case .unavailable:
+                String(localized: "No open aerial movie was visible. Wait for the wallpaper to load, then check again in Luma.")
+            }
+        }
+    }
+
+    func mismatch(_ selection: AerialSelection, _ identity: MovieIdentity, _ player: AerialPlayer,
+                  now: Date = .now) -> Mismatch? {
+        guard isFresh(at: now) else { return .expired }
+        guard self == PlayerReview(challenge: challenge, stagingID: stagingID, created: created,
+            asset: selection.id, digest: selection.sha256, identity: identity, proofs: proofs) else {
+            return .selectionChanged
+        }
+        switch player.state(movie: selection.movie, identity: identity) {
+        case .current: return nil
+        case .displaced:
+            // state() has verified that all open descriptors share one file.
+            guard let reader = player.readers.first, let id = AerialPlayer.stagingID(reader.filename) else {
+                return .ambiguous
+            }
+            // Original journals only recorded the most recent staging ID.
+            if proofs.isEmpty { return id == stagingID ? nil : .unknownExchange }
+            let movie = DisplacedMovie(stagingID: id, identity: reader.identity)
+            return proofs.contains(Self.proof(for: movie, challenge: challenge)) ? nil : .unknownExchange
+        case .ambiguous: return .ambiguous
+        case .unavailable: return .unavailable
+        }
+    }
+
     func matches(_ selection: AerialSelection, _ identity: MovieIdentity, _ player: AerialPlayer,
                  now: Date = .now) -> Bool {
-        guard isFresh(at: now), self == PlayerReview(challenge: challenge, stagingID: stagingID, created: created,
-            asset: selection.id, digest: selection.sha256, identity: identity) else { return false }
-        switch player.state(movie: selection.movie, identity: identity) {
-        case .current: return true
-        case .displaced:
-            return player.readers.allSatisfy { AerialPlayer.stagingID($0.filename) == stagingID }
-        case .ambiguous, .unavailable: return false
-        }
+        mismatch(selection, identity, player, now: now) == nil
     }
 }
 

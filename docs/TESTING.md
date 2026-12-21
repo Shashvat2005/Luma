@@ -2,6 +2,16 @@
 
 ## Automated
 
+Beta 2 passed 68 non-UI cases in 56 Swift Testing functions. The new AppKit test decodes the host and player icons and verifies the menu image and running Debug app’s Dock artwork. It renders the two images at the same resolution because their TIFF representations can contain different sizes. This reads image resources without capturing a screen. The UI test suite compiled only.
+
+The macOS 27 separate desktop and screen saver regression suite first reproduced the old linked-only rejection. With the fix, all 67 non-UI cases in 55 functions passed. Coverage includes matching choices with unrelated display options, both unsafe branches, mixed layouts, a changed display override, invalidated approval, read-only player review, retaining the first backup and restoring in a fixture. The updated CLI also recognized the live selection and current reader without a refresh. Visible playback after reselection remains a manual check.
+
+After adding multi-swap reader verification, 52 Swift Testing functions (63 non-UI cases) passed. The regression retains a real open file across two subsequent installations and restoration. Simulated Apple readers exercise the match, reject altered file identities, mixed descriptors, truncated inspection data and unknown staging names, and check the eight-entry limit, per-aerial separation and decoding of earlier journals. No restart is part of these tests.
+
+During a separate live check the older Solstice reader was independently matched in memory to an earlier observation. The standard review had failed because the active journal described a later exchange. After the signed review window opened, both Apple process IDs changed and the new reader held the installed file. A second probe using the untouched legacy journal passed without supplemental history, with no eligible refresh targets. Physical verification of the newly selected animation is separate.
+
+The earlier embedded-player build passed 49 non-UI Swift Testing functions, 60 cases including parameters, with no failures or skips. The additional test checks that Xcode actually includes an executable player, registers its inspection URL and enforces signature verification. An ad hoc test build without the packaging pin must reject the player. For team-signed Debug and packaged Release builds, run the host executable with `--audit-player`. It must report `embeddedReadable=true signatureStatus=0` without a picker, player launch or wallpaper access.
+
 The 21 December beta passed 48 non-UI Swift Testing functions in six suites, 59 cases including parameters, zero failures and zero skips. Xcode also compiled the existing UI suite. The UI test records screenshots, so it was excluded for this investigation. Use the command below when screen capture is prohibited. The full suite command is in [Build](BUILD.md).
 
 ```sh
@@ -32,7 +42,7 @@ At 17:10 IST the owner-approved replacement installed the layered 180-second Sol
 
 The new packaging path was exercised from a source export without Xcode user settings. Both signature policies accepted their expected companion and rejected the other package’s same-identifier app and a wrong bundle. The local package started and quit in isolated mode. A sandboxed sibling audit from the temporary folder returned unreadable. Test the real picker from Applications on a new account.
 
-The sandbox could not read the companion beside Luma in the development folder. Outside this restriction the signature check accepted the expected signed companion and rejected the host bundle as a substitute. On hardware, check the open panel fallback, cancel at each step, then verify the result of an explicitly approved refresh. Also test a current reader, time-out, a changed movie and the original after restore. Never trigger a live restart from a fixture test.
+Before embedding, the sandbox could not read the companion beside Luma in the development folder. Outside this restriction the signature check accepted the expected signed companion and rejected the host bundle as a substitute. On hardware, check the open panel fallback, cancel at each step, then verify the result of an explicitly approved refresh. Also test a current reader, time-out, a changed movie and the original after restore. Never trigger a live restart from a fixture test.
 
 An additional local dry run used a temporary copy of the actual Index.plist, entries.json and localization table, with Glacier in place of the system movie. The restricted shell reported VideoToolbox invalid session (-12903) during export. Running the same isolated fixture with normal macOS media service access passed twice. Solstice exported to 1920 × 1080, 24 fps, 10 seconds, SDR HEVC with no audio track. Frames at zero and five seconds differed. Backup and swap digests matched. Restore returned the fixture movie to its original digest and mode 0600 with an unchanged index. No live asset was replaced.
 

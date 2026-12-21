@@ -1,7 +1,7 @@
 import Foundation
 import Darwin
 
-nonisolated struct MovieIdentity: Equatable, Sendable {
+nonisolated struct MovieIdentity: Codable, Equatable, Sendable {
     let device: UInt64
     let inode: UInt64
     let bytes: UInt64
@@ -44,8 +44,12 @@ nonisolated struct AerialPlayer: Equatable, Sendable {
         if readers.allSatisfy({ $0.links > 0 && $0.identity == identity && $0.filename == movie.lastPathComponent }) {
             return .current
         }
-        if readers.allSatisfy({ $0.links == 0 && $0.identity.device == identity.device &&
-            $0.identity.inode != identity.inode && Self.stagingID($0.filename) != nil }) {
+        // A renderer can have multiple descriptors for a single movie. Mixed
+        // movies must never qualify for a restart, even if both are old.
+        if let first = readers.first, readers.allSatisfy({
+            $0.links == 0 && $0.identity.device == identity.device && $0.identity.inode != identity.inode &&
+            $0.identity == first.identity && $0.filename == first.filename && Self.stagingID($0.filename) != nil
+        }) {
             return .displaced
         }
         return .ambiguous

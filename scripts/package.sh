@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Local, unpublished disk image. Pass a built app or build the existing scheme.
+# Build and verify a disk image locally. This script never uploads it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 output="$PWD/dist"
@@ -12,7 +12,7 @@ elif [[ "${1:-}" == --local ]]; then
     output="$output/local"
     xcodebuild -project Luma.xcodeproj -scheme Luma -configuration Release \
         -destination 'platform=macOS,arch=arm64' -derivedDataPath "$PWD/.build/LocalRelease" \
-        CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM='' 'PRODUCT_BUNDLE_IDENTIFIER=org.luma.local.$(PRODUCT_NAME:rfc1034identifier)' build
+        -xcconfig Tools/Isolated.xcconfig CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM='' LUMA_BUNDLE_PREFIX=org.luma.local build
     app="$PWD/.build/LocalRelease/Build/Products/Release/Luma.app"
 elif (( $# )); then
     app="$1"
@@ -34,41 +34,86 @@ xcrun swiftc -O -swift-version 6 -target arm64-apple-macos26.0 -D LUMA_STANDALON
 xcrun swiftc -O -swift-version 6 -target arm64-apple-macos26.0 -D LUMA_STANDALONE \
     Luma/Core/LockScreen/*.swift Tools/Player.swift -o "$work/image/luma-player"
 "$work/image/luma-player" --help
-# Keep the foreground reviewer separate from the sandboxed host.
-companion="$work/image/Luma Player.app"
-mkdir -p "$companion/Contents/MacOS"
-cp Tools/PlayerInfo.plist "$companion/Contents/Info.plist"
-xcrun swiftc -O -swift-version 6 -target arm64-apple-macos26.0 -D LUMA_STANDALONE -D PLAYER_APP \
-    Luma/Core/LockScreen/*.swift Tools/Player.swift Tools/PlayerApp.swift -o "$companion/Contents/MacOS/LumaPlayer"
-authority=$(codesign -dv --verbose=2 "$app" 2>&1 | awk -F'Authority=' '/^Authority=/ && !seen++ {print $2}')
 host="$work/image/Luma.app"
+embedded="$host/Contents/Helpers/Luma Player.app"
+companion="$work/image/Luma Player.app"
+authority=$(codesign -dv --verbose=2 "$app" 2>&1 | awk -F'Authority=' '/^Authority=/ && !seen++ {print $2}')
+if (( localBuild )); then
+    # Xcode can grant debugger access even for an ad hoc Release build.
+    # Preserve the sandbox and file grants. Only edit the staged signatures.
+    codesign -d --entitlements - --xml "$host" > "$work/host.plist"
+    codesign -d --entitlements - --xml "$embedded" > "$work/player.plist"
+    for entitlementFile in "$work/host.plist" "$work/player.plist"; do
+        if [[ -s "$entitlementFile" ]]; then
+            plutil -lint -s "$entitlementFile"
+            if /usr/libexec/PlistBuddy -c 'Print :com.apple.security.get-task-allow' "$entitlementFile" >/dev/null 2>&1; then
+                /usr/libexec/PlistBuddy -c 'Delete :com.apple.security.get-task-allow' "$entitlementFile"
+            fi
+        fi
+    done
+    if [[ -s "$work/player.plist" ]]; then
+        codesign --force --options runtime --sign - --entitlements "$work/player.plist" "$embedded"
+    fi
+fi
+if [[ -d "$embedded" ]]; then
+    # Keep the standalone copy for older installs. Never build a second
+    # binary with a different hash from the one shipped inside the host.
+    ditto "$embedded" "$companion"
+elif [[ -n "$authority" && "$#" == 1 && "$localBuild" == 0 ]]; then
+    # Compatibility for a signed pre-embedding app supplied on the command line.
+    mkdir -p "$companion/Contents/MacOS"
+    cp Tools/PlayerInfo.plist "$companion/Contents/Info.plist"
+    xcrun swiftc -O -swift-version 6 -target arm64-apple-macos26.0 -D LUMA_STANDALONE -D PLAYER_APP \
+        Luma/Core/LockScreen/*.swift Tools/Player.swift Tools/PlayerApp.swift -o "$companion/Contents/MacOS/LumaPlayer"
+    codesign --force --options runtime --timestamp=none --sign "$authority" "$companion"
+else
+    echo "Missing built-in Luma Player. Rebuild the Luma scheme or use --local." >&2
+    exit 1
+fi
 if (( localBuild )); then
     # Pin this exact companion in the signed local host. Never relax the
     # same-team requirement in a developer or distribution build.
-    codesign --force --options runtime --sign - "$companion"
     hash=$(codesign -dv --verbose=4 "$companion" 2>&1 | awk -F= '/^CDHash=/{print $2}')
     [[ ${#hash} == 40 && "$hash" != *[^[:xdigit:]]* ]]
     codesign --verify --strict -R="identifier \"org.luma.mac.PlayerReview\" and cdhash H\"$hash\"" "$companion"
-    codesign -d --entitlements - --xml "$host" > "$work/host.plist"
     plutil -insert LumaLocalPlayerCDHash -string "$hash" "$host/Contents/Info.plist"
     codesign --force --options runtime --sign - --entitlements "$work/host.plist" "$host"
-elif [[ -n "$authority" ]]; then
-    codesign --force --options runtime --timestamp=none --sign "$authority" "$companion"
-else
+elif [[ -z "$authority" ]]; then
     echo "This app has no signing team. Run ./scripts/package.sh --local to build a matched pair." >&2
     exit 1
 fi
 codesign --verify --strict --deep "$companion"
 codesign --verify --strict --deep "$host"
+if [[ -d "$embedded" ]]; then
+    codesign --verify --strict --deep "$embedded"
+    cmp "$embedded/Contents/MacOS/LumaPlayer" "$companion/Contents/MacOS/LumaPlayer"
+    for bundle in "$host" "$embedded"; do
+        [[ "$(plutil -extract CFBundleIconName raw "$bundle/Contents/Info.plist")" == AppIcon ]]
+        test -s "$bundle/Contents/Resources/AppIcon.icns"
+    done
+    cmp "$host/Contents/Resources/AppIcon.icns" "$embedded/Contents/Resources/AppIcon.icns"
+fi
 codesign -d --entitlements - --xml "$host" > "$work/verified.plist"
 for key in com.apple.security.app-sandbox com.apple.security.files.user-selected.read-write; do
     [[ "$(/usr/libexec/PlistBuddy -c "Print :$key" "$work/verified.plist")" == true ]]
 done
+if (( localBuild )); then
+    for bundle in "$host" "$companion"; do
+        codesign -d --entitlements - --xml "$bundle" > "$work/entitlements.plist"
+        if [[ -s "$work/entitlements.plist" ]]; then
+            plutil -lint -s "$work/entitlements.plist"
+            if [[ "$(/usr/libexec/PlistBuddy -c 'Print :com.apple.security.get-task-allow' "$work/entitlements.plist" 2>/dev/null || true)" == true ]]; then
+                echo "Refusing to package an app with debugger access enabled." >&2
+                exit 1
+            fi
+        fi
+    done
+fi
 for sample in Solstice Glacier "Violet Tide"; do
     test -s "$host/Contents/Resources/$sample.mov"
 done
-cp docs/INSTALL.md "$work/image/Start Here.md"
-cp docs/RECOVERY.md docs/PLAYER.md LICENSE "$work/image/"
+cp docs/instructions.md docs/RECOVERY.md docs/PLAYER.md LICENSE "$work/image/"
+test -s "$work/image/instructions.md"
 hdiutil create -quiet -volname Luma -srcfolder "$work/image" -format UDZO "$work/Luma.dmg"
 hdiutil verify "$work/Luma.dmg"
 ditto "$work/image/Luma.app" "$work/Luma.app"

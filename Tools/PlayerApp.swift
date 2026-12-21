@@ -39,8 +39,9 @@ private struct Snapshot: Sendable {
         let selected = try store.selection()
         let identity = try MovieIdentity.read(selected.movie)
         let player = try AerialPlayer.inspect(videos: store.videos)
-        guard request.matches(selected, identity, player), PlayerTool.foregroundSession() else {
-            throw LumaError(String(localized: "The open movie couldn’t be matched to this check. Nothing was restarted. Leave the video installed and check again from Luma."))
+        if let reason = request.mismatch(selected, identity, player) { throw reason }
+        guard PlayerTool.foregroundSession() else {
+            throw LumaError(String(localized: "Unlock this Mac and check the wallpaper from your active login session. Nothing was restarted."))
         }
         return Self(request: request, selected: selected, identity: identity, player: player)
     }

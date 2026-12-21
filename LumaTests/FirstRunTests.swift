@@ -1,4 +1,6 @@
+import AppKit
 import Foundation
+import Security
 import Testing
 @testable import Luma
 
@@ -69,6 +71,75 @@ struct FirstRunTests {
         model.restoreOriginal()
         #expect(model.preferences.displays.isEmpty)
         #expect(model.preferences.rotation == nil)
+    }
+
+    @MainActor @Test func appAndPlayerUseTheBundledIcon() throws {
+        let host = Bundle.main
+        let player = try #require(Bundle(url: PlayerCompanion.embedded(in: host.bundleURL)))
+        var icons: [Data] = []
+        for bundle in [host, player] {
+            #expect(bundle.object(forInfoDictionaryKey: "CFBundleIconName") as? String == "AppIcon")
+            let url = try #require(bundle.url(forResource: "AppIcon", withExtension: "icns"))
+            let icon = try #require(NSImage(contentsOf: url))
+            #expect(icon.isValid)
+            icons.append(try Data(contentsOf: url))
+        }
+        #expect(icons.first == icons.last)
+        let bundled = try #require(host.image(forResource: "AppIcon"))
+        #expect(bundled.tiffRepresentation == LumaIcon.image.tiffRepresentation)
+        #expect(LumaIcon.menuBar.size == NSSize(width: 20, height: 20))
+        #expect(!LumaIcon.menuBar.isTemplate)
+        #expect(LumaIcon.menuBar.tiffRepresentation != nil)
+        #if DEBUG
+        let dockIcon = try #require(NSApp.applicationIconImage)
+        // AppKit can give the Dock a different set of image representations.
+        // Render both icons at the same size before comparing their pixels.
+        func pixels(_ image: NSImage) throws -> Data {
+            let bitmap = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 64, pixelsHigh: 64,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .deviceRGB, bytesPerRow: 256, bitsPerPixel: 32))
+            let graphics = try #require(NSGraphicsContext(bitmapImageRep: bitmap))
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = graphics
+            image.draw(in: CGRect(x: 0, y: 0, width: 64, height: 64), from: .zero, operation: .copy, fraction: 1)
+            let bytes = try #require(bitmap.bitmapData)
+            return Data(bytes: bytes, count: bitmap.bytesPerRow * bitmap.pixelsHigh)
+        }
+        let actual = try pixels(dockIcon)
+        let reference = try pixels(bundled)
+        let difference = zip(actual, reference).reduce(0) { $0 + abs(Int($1.0) - Int($1.1)) }
+        // Allow minor color conversion and interpolation differences.
+        #expect(difference < actual.count * 4)
+        #endif
+    }
+
+    @Test func xcodeBuildContainsItsOwnVerifiedPlayer() throws {
+        let host = Bundle.main.bundleURL
+        let player = PlayerCompanion.embedded(in: host)
+        let bundle = try #require(Bundle(url: player))
+        #expect(bundle.bundleIdentifier == PlayerCompanion.identifier)
+        let executable = try #require(bundle.executableURL)
+        #expect(FileManager.default.isExecutableFile(atPath: executable.path))
+        let schemes = try #require(bundle.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]])
+        #expect(schemes.contains { ($0["CFBundleURLSchemes"] as? [String]) == ["luma-player"] })
+
+        // Ordinary ad hoc test hosts have no signed pin until packaging.
+        // They must still build the helper, but must never trust it by name.
+        var code: SecStaticCode?
+        var info: CFDictionary?
+        let flags = SecCSFlags(rawValue: 0)
+        try #require(SecStaticCodeCreateWithPath(host as CFURL, flags, &code) == errSecSuccess)
+        let signedHost = try #require(code)
+        let result = SecCodeCopySigningInformation(signedHost, SecCSFlags(rawValue: kSecCSSigningInformation), &info)
+        try #require(result == errSecSuccess)
+        let fields = try #require(info as? [String: Any])
+        let resolved = PlayerCompanion.verifiedPlayer(in: host, alternatives: [host])
+        if fields[kSecCodeInfoTeamIdentifier as String] as? String != nil {
+            #expect(resolved == player)
+        } else {
+            #expect(resolved == nil)
+        }
     }
 
     @Test func missingOrWrongPlayerFailsVerification() {

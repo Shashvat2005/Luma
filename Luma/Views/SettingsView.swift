@@ -78,7 +78,11 @@ struct LockSettings: View {
             NativePlaybackSettings(model: model)
         }
         Section {
-            Text("In System Settings › Wallpaper, select one downloaded Apple aerial. Turn on Show on all Spaces and choose Automatic under Screen Saver. Leave the start timer as it is.")
+            if model.aerialDiagnostics?.selection?.hasSeparateScreenSaver == true {
+                Text("Your desktop and screen saver both use the same aerial. Changing its movie affects both. If the lock screen stays still, choose Automatic in System Settings › Wallpaper › Screen Saver, then check again.")
+            } else {
+                Text("In System Settings › Wallpaper, select one downloaded Apple aerial. Turn on Show on all Spaces and choose Automatic under Screen Saver. Leave the start timer as it is.")
+            }
             HStack {
                 Button("Check Selected Aerial…") { model.checkLock() }
                     .accessibilityIdentifier("check-aerial")
@@ -100,7 +104,7 @@ struct LockSettings: View {
         }
 
         Section {
-            Text("Replacing the aerial can affect your system desktop and screen saver. Authentication stays with macOS. On macOS 27, install Luma Player from the same package before continuing. Player restart is unavailable on macOS 26.")
+            Text("Replacing the aerial can affect your system desktop and screen saver. Authentication stays with macOS. On macOS 27, the built-in Luma Player can check which video is open. It asks before restarting the wallpaper player. Restart is unavailable on macOS 26.")
             Toggle("Enable Experimental Lock Screen", isOn: $model.preferences.experiment)
                 .accessibilityIdentifier("enable-lock")
             Toggle("Repeat Short Movies to at Least 3 Minutes", isOn: $model.preferences.extendLock)

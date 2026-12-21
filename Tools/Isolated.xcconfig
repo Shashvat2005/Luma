@@ -1,3 +1,5 @@
-// Use only with xcodebuild -xcconfig for disposable verification.
-// Each target retains a unique identifier and the project's signing settings.
-PRODUCT_BUNDLE_IDENTIFIER = com.luma.localcheck.$(PRODUCT_NAME:rfc1034identifier)
+// Keep tests and local builds in their own containers. The embedded player
+// has one fixed identifier checked by the host's code-signing requirement.
+LUMA_IDENTIFIER_Luma_Player = org.luma.mac.PlayerReview
+LUMA_IDENTIFIER_DEFAULT = $(LUMA_BUNDLE_PREFIX:default=com.luma.localcheck).$(PRODUCT_NAME:rfc1034identifier)
+PRODUCT_BUNDLE_IDENTIFIER = $(LUMA_IDENTIFIER_$(TARGET_NAME:c99extidentifier):default=$(LUMA_IDENTIFIER_DEFAULT))
