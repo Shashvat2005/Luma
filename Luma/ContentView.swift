@@ -111,9 +111,16 @@ struct ContentView: View {
         .alert("Replace this Apple aerial?", isPresented: Binding(get: { model.pending != nil },
                 set: { if !$0 { model.pending = nil } }), presenting: model.pending) { request in
             Button("Back Up and Replace", role: .destructive) { model.confirm(request) }
+            if model.recovery?.phase == .installed, model.recovery?.id == request.selection.id {
+                Button("Check Installed Video Instead…") {
+                    model.reviewInstalledVideo(VerifiedMovie(message: model.lockStatus, folder: request.folder,
+                                                            companion: request.companion))
+                }
+            }
             Button("Cancel", role: .cancel) {}
         } message: { request in
-            Text("Replace \(request.name) with a silent movie of \(request.wallpaper.title)?\n\nTarget\n\(request.selection.movie.path)\n\nOriginal backup location\n\(model.storage.backups.appending(path: request.selection.movie.lastPathComponent).path)\n\nThis can affect the system desktop and screen saver across Spaces. Stop other wallpaper managers first. Use Restore Original Wallpaper to undo the change.")
+            let review = request.companion == nil ? "" : String(localized: "\n\nLuma Player will check which video macOS has open. If the old video is still open, you can approve a one-time restart there.")
+            Text("Replace \(request.name) with a silent movie of \(request.wallpaper.title)?\n\nTarget\n\(request.selection.movie.path)\n\nOriginal backup location\n\(model.storage.backups.appending(path: request.selection.movie.lastPathComponent).path)\n\nThis can affect the system desktop and screen saver across Spaces. Stop other wallpaper managers first. Use Restore Original Wallpaper to undo the change.\(review)")
         }
         .alert("Movie verified on disk", isPresented: Binding(get: { model.installedNotice != nil },
                 set: { if !$0 { model.installedNotice = nil } }), presenting: model.installedNotice) { notice in
@@ -162,7 +169,8 @@ struct Sidebar: View {
                     Poster(wallpaper: current).frame(width: 42, height: 34).clipShape(.rect(cornerRadius: 7))
                     VStack(alignment: .leading, spacing: 2) {
                         Text(current.title).font(.headline).lineLimit(1)
-                        Text(model.suspended ? "Paused" : "On desktop").font(.caption).foregroundStyle(.secondary)
+                        Text(model.pauseReason?.label ?? String(localized: "On desktop"))
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer(minLength: 0)
                     Button(model.preferences.paused ? "Resume" : "Pause",

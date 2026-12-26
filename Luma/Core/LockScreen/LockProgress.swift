@@ -100,8 +100,10 @@ nonisolated struct PlayerReview: Equatable, Sendable {
         guard input.absoluteString == url?.absoluteString, isFresh(at: now) else { return nil }
     }
 
+    var expiration: Date { Date(timeIntervalSince1970: Double(created) + 120) }
+
     func isFresh(at now: Date) -> Bool {
-        (0...120).contains(now.timeIntervalSince1970 - Double(created))
+        now.timeIntervalSince1970 >= Double(created) && now < expiration
     }
 
     nonisolated enum Mismatch: LocalizedError {
@@ -149,6 +151,21 @@ nonisolated struct PlayerReview: Equatable, Sendable {
     func matches(_ selection: AerialSelection, _ identity: MovieIdentity, _ player: AerialPlayer,
                  now: Date = .now) -> Bool {
         mismatch(selection, identity, player, now: now) == nil
+    }
+}
+
+/// An approval is bound to the visible snapshot. A retry for the same
+/// transaction may request a new inspection, never authorize a restart.
+nonisolated struct PlayerInspection: Sendable {
+    let request: PlayerReview
+    let selected: AerialSelection
+    let identity: MovieIdentity
+    let player: AerialPlayer
+
+    func allowsRetry(_ next: PlayerReview, now: Date = .now) -> Bool {
+        guard next.isFresh(at: now) else { return false }
+        if !request.isFresh(at: now) { return true }
+        return next.stagingID == request.stagingID && next.matches(selected, identity, player, now: now)
     }
 }
 

@@ -2,7 +2,9 @@
 
 Free, offline live wallpapers for Apple Silicon Macs running macOS 26 or later. Built with Swift 6, SwiftUI, AppKit, SwiftData and AVFoundation. No server, account, ads or bundled third-party wallpaper collections. The source and original sample loops are available under the [MIT license](LICENSE).
 
-**[v1.0.0-beta.2](docs/RELEASE-1.0.0-beta.2.md) · [Download the Apple Silicon DMG](https://github.com/Shashvat2005/Luma/raw/refs/heads/dmg/Luma-1.0.0-beta.2.dmg) · [Checksum](https://github.com/Shashvat2005/Luma/blob/dmg/SHA256SUMS)**
+**[v1.0.0-beta.3](docs/RELEASE-1.0.0-beta.3.md) · [Download the Apple Silicon DMG](https://github.com/Shashvat2005/Luma/raw/refs/heads/dmg/Luma-1.0.0-beta.3.dmg) · [Checksum](https://github.com/Shashvat2005/Luma/blob/dmg/SHA256SUMS)**
+
+Open the DMG, select **Luma** and **Luma Player**, then drag both icons onto the **Applications** shortcut. Eject the image and launch **Luma** from Applications. Choose **Help → Lock Screen Guide** for the offline instructions.
 
 This test build is ad hoc signed and unnotarized. Gatekeeper may block a downloaded copy. You can [build locally](docs/BUILD.md) with Xcode. If you already use a team-signed Xcode build, stay on that build while a replacement is active. The DMG uses a separate library and recovery folder.
 
@@ -10,7 +12,7 @@ Desktop playback works independently. Native lock screen support is opt-in and e
 
 ## Try it
 
-1. On an Apple Silicon Mac with Xcode 27.3, run `./scripts/package.sh --local` in the project directory. Open `dist/local/Luma.dmg` and copy **Luma** into Applications. This builds for your Mac without a paid membership. Running the Luma scheme with the configured signing team embeds Luma Player automatically. Older beta 1 packages require both apps. [Build options](docs/BUILD.md)
+1. On an Apple Silicon Mac with Xcode 27.3, run `./scripts/package.sh --local` in the project directory. Open `dist/local/Luma.dmg` and drag both apps onto **Applications**. This builds for your Mac without a paid membership. Running the Luma scheme with the configured signing team embeds Luma Player automatically. [Build options](docs/BUILD.md)
 2. Try Solstice, Glacier or Violet Tide in Discover. Import local H.264 or HEVC MOV, MP4 and M4V files with Command-I or drag them into the window.
 3. Select a thumbnail to feature it. Open Preview to choose a display, fit, fill or crop, inspect metadata, trim a copy or choose the paused frame. Set Desktop starts a muted loop. Closing the window leaves playback active.
 4. Use the menu bar for playback, shuffle, settings and restoration. Playlists rotate all desktops by interval or at 7 AM and 7 PM. Favourites and recently used items stay local.

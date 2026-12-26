@@ -259,9 +259,11 @@ struct PerformanceSettings: View {
         Section {
             Toggle("Pause on Battery", isOn: $model.preferences.pauseBattery)
             Toggle("Pause in Low Power Mode", isOn: $model.preferences.pauseLowPower)
-            Stepper("Pause below \(Double(model.preferences.batteryLimit) / 100, format: .percent) battery",
+            Stepper("Pause at or below \(Double(model.preferences.batteryLimit) / 100, format: .percent) battery",
                     value: $model.preferences.batteryLimit, in: 0...90, step: 5)
-        } header: { Text("Power") }
+        } header: { Text("Power") } footer: {
+            Text("The battery threshold applies even when Pause on Battery is off. Playback resumes when power conditions allow.")
+        }
         .disabled(model.preferences.mode == .eco)
         Section {
             Toggle("Pause Fully Covered Displays", isOn: $model.preferences.pauseCovered)

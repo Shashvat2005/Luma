@@ -193,6 +193,9 @@ actor VideoProcessingService {
             var config = try await AVVideoComposition.Configuration(for: timeline)
             config.instructions = [instruction]
             config.renderSize = size
+            // The inferred source track otherwise takes precedence over
+            // frameDuration, keeping a 60 fps input at 60 fps in Balanced.
+            if video.fps > mode.maxFPS { config.sourceTrackIDForFrameTiming = kCMPersistentTrackID_Invalid }
             config.frameDuration = CMTime(seconds: 1 / min(video.fps, mode.maxFPS), preferredTimescale: 60000)
             let render = AVVideoComposition(configuration: config)
             if layered {

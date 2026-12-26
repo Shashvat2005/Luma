@@ -14,15 +14,15 @@ Quit Luma. In Finder use Go → Go to Folder. For the original bundle identifier
 ~/Library/Containers/com.shashvatgarg.Luma/Data/Library/Application Support/Luma
 ```
 
-For the downloadable beta 2 DMG or a package built with `./scripts/package.sh --local`, the support folder is `~/Library/Containers/org.luma.local.Luma/Data/Library/Application Support/Luma`. Always use the container of the build that installed the movie.
+For the downloadable beta 2 and beta 3 DMGs or a package built with `./scripts/package.sh --local`, the support folder is `~/Library/Containers/org.luma.local.Luma/Data/Library/Application Support/Luma`. Always use the container of the build that installed the movie.
 
 Find Recovery/transaction.json there. Verify the id and original checksum. The backup is `Backups/OriginalAerials/<id>.mov`. Keep a separate copy of the journal and backup. In either command below, replace UUID with the exact recorded ID. Only type RESTORE if the movie path and backup checksum match.
 
-For the downloadable beta 2, mount the original image and run its recovery tool in Terminal. If Finder mounted the volume with a different name, adjust the path to that volume.
+For beta 3, mount the original image and run the standalone tool inside the Luma bundle. This works without launching Luma. For beta 2 the tool is at `/Volumes/Luma/luma-recover`. Adjust the volume name if Finder mounted the image under a different name.
 
 ```sh
 support="$HOME/Library/Containers/org.luma.local.Luma/Data/Library/Application Support/Luma"
-"/Volumes/Luma/luma-recover" "$support" UUID
+"/Volumes/Luma/Luma.app/Contents/Helpers/luma-recover" "$support" UUID
 ```
 
 For the team-signed Xcode build, run this from the project directory.

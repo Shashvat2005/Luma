@@ -34,6 +34,39 @@ struct VideoTests {
         #expect(!PerformanceMode.quality.needsConversion(video))
     }
 
+    @Test func desktopPresetsConvertSixtyFPSAndReuseCache() async throws {
+        let f = try AerialFixture()
+        defer { f.cleanup() }
+        let input = AVURLAsset(url: try LocalCatalog.url("Solstice"))
+        let tracks = try await input.loadTracks(withMediaType: .video)
+        let source = try #require(tracks.first)
+        let timeline = AVMutableComposition()
+        let track = try #require(timeline.addMutableTrack(withMediaType: .video,
+                                                         preferredTrackID: kCMPersistentTrackID_Invalid))
+        let range = CMTimeRange(start: .zero, duration: CMTime(value: 5, timescale: 1))
+        try track.insertTimeRange(range, of: source, at: .zero)
+        track.scaleTimeRange(range, toDuration: CMTime(value: 2, timescale: 1))
+        let fast = f.root.appending(path: "fast.mp4")
+        let session = try #require(AVAssetExportSession(asset: timeline, presetName: AVAssetExportPresetPassthrough))
+        try await session.export(to: fast, as: .mp4)
+        let metadata = try await service.inspect(fast)
+        try #require(abs(metadata.fps - 60) < 0.05)
+        let library = LibraryService(storage: Storage(support: f.support, cache: f.root.appending(path: "cache")))
+        let quality = try await library.optimized(fast, id: f.id, metadata: metadata, mode: .quality, progress: { _ in })
+        #expect(quality == fast)
+        let eco = try await library.optimized(fast, id: f.id, metadata: metadata, mode: .eco, progress: { _ in })
+        let ecoInfo = try await service.inspect(eco)
+        #expect(abs(ecoInfo.fps - 24) < 0.05)
+        #expect(abs(ecoInfo.duration - 2) < 0.05)
+        let output = try await library.optimized(fast, id: f.id, metadata: metadata, mode: .balanced, progress: { _ in })
+        let info = try await service.inspect(output)
+        #expect(abs(info.fps - 30) < 0.05)
+        #expect(abs(info.duration - 2) < 0.05)
+        let original = try MovieIdentity.read(output)
+        let cached = try await library.optimized(fast, id: f.id, metadata: metadata, mode: .balanced, progress: { _ in })
+        #expect(try MovieIdentity.read(cached) == original)
+    }
+
     @Test func cancellationAndPassthrough() async throws {
         let url = try LocalCatalog.url("Violet Tide")
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -160,6 +193,81 @@ struct VideoTests {
             if name != "missing.mp4" { try Data("broken".utf8).write(to: url) }
             await #expect(throws: (any Error).self) { try await service.inspect(url) }
         }
+    }
+
+    @Test func desktopRecoveryDistinguishesLoopBoundariesAndLimitsRebuilds() {
+        var health = DesktopPlaybackHealth()
+        #expect(health.observe(loop: 0, seconds: 2, failed: false, paused: false) == nil)
+        #expect(health.observe(loop: 1, seconds: 2, failed: false, paused: false) == nil)
+        #expect(health.observe(loop: 1, seconds: 2, failed: false, paused: false) == .resume)
+        #expect(health.observe(loop: 1, seconds: 5, failed: false, paused: false) == nil)
+        #expect(health.observe(loop: 1, seconds: 5, failed: false, paused: true) == .resume)
+        #expect(health.observe(loop: 1, seconds: 5, failed: false, paused: true) == .rebuild)
+        health.replacedQueue()
+        #expect(health.observe(loop: 0, seconds: .nan, failed: true, paused: true) == .rebuild)
+        health.replacedQueue()
+        #expect(health.observe(loop: 0, seconds: .nan, failed: true, paused: true) == .exhausted)
+        #expect(health.observe(loop: 0, seconds: .nan, failed: true, paused: true) == nil)
+        #expect(health.observe(loop: 0, seconds: 1, failed: false, paused: false) == nil)
+        #expect(health.observe(loop: 0, seconds: 2, failed: true, paused: true) == .rebuild)
+    }
+
+    @MainActor @Test func reapplyingRecreatesOnlyTheRequestedPlayerAndRespectsPause() async throws {
+        let engine = DesktopWallpaperEngine { _ in }
+        defer { engine.stop() }
+        let screen = try #require(NSScreen.screens.first)
+        let url = try LocalCatalog.url("Solstice")
+        let metadata = try await service.inspect(url)
+        let config = DisplayConfiguration(id: UUID(), scaling: .fill)
+        func show(reload: Bool) {
+            engine.show(url, metadata: metadata, thumbnail: nil, on: screen,
+                        configuration: config, fade: false, reload: reload)
+        }
+        show(reload: false)
+        let view = try #require(engine.surfaces[screen.displayKey]?.view)
+        let original = try #require(view.player)
+        show(reload: false)
+        #expect(view.player === original)
+        original.pause()
+        #expect(view.checkPlayback() == .resume)
+        engine.suspended = true
+        #expect(view.checkPlayback() == nil)
+        show(reload: true)
+        let replacement = try #require(view.player)
+        #expect(replacement !== original)
+        #expect(original.items().isEmpty)
+        #expect(replacement.rate == 0 && !view.playing)
+        #expect(view.checkPlayback() == nil)
+        engine.suspended = false
+        #expect(view.playing && replacement.isMuted)
+        engine.stop()
+        #expect(view.player == nil && view.checkPlayback() == nil)
+    }
+
+    @MainActor @Test func stalledDesktopResumesWithoutUserIntervention() async throws {
+        let engine = DesktopWallpaperEngine { _ in }
+        defer { engine.stop() }
+        let screen = try #require(NSScreen.screens.first)
+        let url = try LocalCatalog.url("Solstice")
+        let metadata = try await service.inspect(url)
+        engine.show(url, metadata: metadata, thumbnail: nil, on: screen,
+                    configuration: DisplayConfiguration(id: UUID(), scaling: .fill), fade: false)
+        let view = try #require(engine.surfaces[screen.displayKey]?.view)
+        let player = try #require(view.player)
+        let clock = ContinuousClock()
+        let ready = clock.now + .seconds(5)
+        while !(player.currentTime().seconds > 0.1), clock.now < ready {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try #require(player.currentTime().seconds > 0)
+        player.pause()
+        let stopped = player.currentTime().seconds
+        let deadline = clock.now + .seconds(9)
+        while !(player.currentTime().seconds > stopped + 0.1), clock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        #expect(player.currentTime().seconds > stopped + 0.1)
+        #expect(view.player === player)
     }
 
     @MainActor @Test func playerCleanupAndGeometry() async throws {

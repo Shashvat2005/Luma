@@ -13,13 +13,14 @@ struct Installation: Identifiable {
     let id = UUID()
     let wallpaper: Wallpaper
     let selection: AerialSelection
+    let source: LockMovieSource
     let name: String
     let both: Bool
     let folder: FileAccess
     let companion: FileAccess?
 }
 
-/// Keep the user's temporary grants only through the explicit post-install check.
+/// Keep the user's temporary grants through a review or recovery notice.
 struct VerifiedMovie {
     let message: String
     let folder: FileAccess
@@ -62,7 +63,8 @@ final class WallpaperCoordinator {
     var display = "*"
     var cropX = 0.5
     var cropY = 0.5
-    var suspended = false
+    private(set) var pauseReason: PlaybackPause?
+    var suspended: Bool { pauseReason != nil }
     var busy: String?
     var progress = 0.0
     var errorMessage: String?
@@ -130,6 +132,15 @@ final class WallpaperCoordinator {
             return
         }
         started = true
+        desktop.onRecovery = { [weak self] action in
+            guard let self else { return }
+            switch action {
+            case .resume: self.record(String(localized: "Desktop playback stalled. Retrying playback."))
+            case .rebuild: self.record(String(localized: "Recreated a stalled desktop player."))
+            case .exhausted:
+                self.report(LumaError(String(localized: "A desktop video stopped responding. Check that the file is available, then choose Set Desktop to restart it. Your lock screen is unchanged.")))
+            }
+        }
         monitor.changed = { [weak self] state in
             self?.power = state
             self?.updatePlayback()
@@ -181,7 +192,14 @@ final class WallpaperCoordinator {
     }
 
     func updatePlayback() {
-        suspended = preferences.paused || power.shouldPause(preferences)
+        let reason = power.pauseReason(preferences)
+        if reason != pauseReason {
+            pauseReason = reason
+            if !desktop.surfaces.isEmpty {
+                if let reason { record(String(localized: "Desktop paused. \(reason.label)")) }
+                else { record(String(localized: "Desktop playback resumed.")) }
+            }
+        }
         desktop.suspended = suspended
         desktop.speed = Float(preferences.speed)
         desktop.pauseCovered = preferences.pauseCovered
@@ -344,12 +362,12 @@ final class WallpaperCoordinator {
     func applyDesktop(_ wallpaper: Wallpaper, automatic: Bool = false) {
         let target = display
         perform(String(localized: "Preparing desktop…")) {
-            try await self.apply(wallpaper, target: automatic ? "*" : target)
+            try await self.apply(wallpaper, target: automatic ? "*" : target, manual: !automatic)
             if !automatic { self.stopRotation() }
         }
     }
 
-    private func apply(_ wallpaper: Wallpaper, target: String) async throws {
+    private func apply(_ wallpaper: Wallpaper, target: String, manual: Bool = true) async throws {
         guard let source = url(for: wallpaper) else { throw LumaError(String(localized: "Locate this video before applying it.")) }
         let video = try await library.optimized(source, id: wallpaper.id, metadata: wallpaper.metadata,
                                                 mode: preferences.mode, progress: progressHandler)
@@ -357,9 +375,10 @@ final class WallpaperCoordinator {
         let config = DisplayConfiguration(id: wallpaper.id, scaling: preferences.scaling, cropX: cropX, cropY: cropY)
         let targets = screens.filter { target == "*" || $0.displayKey == target }
         guard !targets.isEmpty else { throw LumaError(String(localized: "The selected display is disconnected.")) }
+        if manual { monitor.userRequestedPlayback() }
         for screen in targets {
             desktop.show(video, metadata: wallpaper.metadata, thumbnail: wallpaper.thumbnail,
-                         on: screen, configuration: config, fade: preferences.fade)
+                         on: screen, configuration: config, fade: preferences.fade, reload: manual)
         }
         if target == "*" { preferences.displays = ["*": config] } else { preferences.displays[target] = config }
         wallpaper.lastUsed = .now
@@ -458,45 +477,49 @@ final class WallpaperCoordinator {
         guard let saved = recovery else { return }
         perform(String(localized: "Checking the backup and installed movie…")) {
             defer { withExtendedLifetime(folder) {} }
-            let request: RefreshRequest
-            do {
-                request = try await self.lock.refreshRequest(for: saved)
-                try Task.checkCancellation()
-            } catch {
-                if !(error is CancellationError) {
-                    self.lockStatus = error.localizedDescription
-                    self.lockProgress.advance(.recoveryRequired)
-                }
-                throw error
-            }
+            try await self.openPlayerReview(saved, companion: companion)
+        }
+    }
 
-            // Restoring the original must work regardless of its codec or
-            // sample layout. Only diagnose movies previously installed by Luma.
-            let previous = self.lockProgress
-            if saved.phase == .installed {
-                let movie = try self.lock.store.movie(saved.id)
-                let layers = try await TemporalLayers.read(movie)
-                try Task.checkCancellation()
-                self.record("Installed video · \(layers.summary)")
-                guard layers.hasHierarchy else {
-                    self.lockProgress.beginRefresh(request, needsPreparation: true)
-                    self.lockStatus = String(localized: "The installed video lacks HEVC temporal layers. The backup is verified. Nothing was changed.")
-                    self.record(self.lockStatus)
-                    return
-                }
+    private func openPlayerReview(_ saved: WallpaperBackup, companion: FileAccess?) async throws {
+        let request: RefreshRequest
+        do {
+            request = try await self.lock.refreshRequest(for: saved)
+            try Task.checkCancellation()
+        } catch {
+            if !(error is CancellationError) {
+                self.lockStatus = error.localizedDescription
+                self.lockProgress.advance(.recoveryRequired)
             }
-            self.lockProgress.beginRefresh(request)
-            self.lockStatus = String(localized: "Backup and video verified. Check the result in Luma Player.")
-            self.record("Checking player for \(request.asset.uuidString), inode \(request.identity.inode), SHA-256 \(request.digest)")
-            do {
-                try await PlayerCompanion.open(request, using: companion)
-            } catch {
-                // A missing companion is not a damaged backup or failed install.
-                self.lockProgress = previous
-                self.lockStatus = error is CancellationError
-                    ? String(localized: "Player check cancelled. No changes made.") : error.localizedDescription
-                throw error
+            throw error
+        }
+
+        // Restoring the original must work regardless of its codec or
+        // sample layout. Only diagnose movies previously installed by Luma.
+        let previous = self.lockProgress
+        if saved.phase == .installed {
+            let movie = try self.lock.store.movie(saved.id)
+            let layers = try await TemporalLayers.read(movie)
+            try Task.checkCancellation()
+            self.record("Installed video · \(layers.summary)")
+            guard layers.hasHierarchy else {
+                self.lockProgress.beginRefresh(request, needsPreparation: true)
+                self.lockStatus = String(localized: "The installed video lacks HEVC temporal layers. The backup is verified. Nothing was changed.")
+                self.record(self.lockStatus)
+                return
             }
+        }
+        self.lockProgress.beginRefresh(request)
+        self.lockStatus = String(localized: "In Luma Player, choose Restart Wallpaper Player Once if offered. Keep your Mac unlocked until the check finishes.")
+        self.record("Checking player for \(request.asset.uuidString), inode \(request.identity.inode), SHA-256 \(request.digest)")
+        do {
+            try await PlayerCompanion.open(request, using: companion)
+        } catch {
+            // A missing companion is not a damaged backup or failed install.
+            self.lockProgress = previous
+            self.lockStatus = error is CancellationError
+                ? String(localized: "Player check cancelled. No changes made.") : error.localizedDescription
+            throw error
         }
     }
 
@@ -678,13 +701,29 @@ final class WallpaperCoordinator {
                 }
                 self.lockStatus = String(localized: "\(name) verified. No files changed.")
                 if let wallpaper, self.preferences.experiment {
-                    // Check the companion before offering to change an aerial. This
-                    // never starts the helper or grants permission to restart anything.
+                    // Verify the companion before offering a replacement. A known
+                    // input goes directly to a fresh, read-only player review.
                     let companion = self.lock.store.majorVersion == 27 ? try await PlayerCompanion.locate() : nil
                     try Task.checkCancellation()
                     guard self.preferences.experiment else { return }
-                    self.pending = Installation(wallpaper: wallpaper, selection: target, name: name,
-                                                both: both, folder: folder, companion: companion)
+                    guard let url = self.url(for: wallpaper) else {
+                        throw LumaError(String(localized: "Locate the original video in My Library first."))
+                    }
+                    let minimum = self.preferences.lockMinimumDuration
+                    let source = try await self.lock.sourceIdentity(url, minimumDuration: minimum)
+                    let existing = try await self.lock.installedMovie(for: source, selected: target)
+                    try Task.checkCancellation()
+                    guard self.preferences.experiment else { return }
+                    if let existing {
+                        self.recovery = existing
+                        self.endLockSetup()
+                        self.record(String(localized: "The same video is installed. Checking the player without replacing it."))
+                        try await self.finishInstallation(wallpaper, both: both, target: self.display,
+                                                          folder: folder, companion: companion)
+                        return
+                    }
+                    self.pending = Installation(wallpaper: wallpaper, selection: target, source: source,
+                                                name: name, both: both, folder: folder, companion: companion)
                 }
             } catch {
                 self.lockStatus = error is CancellationError
@@ -702,7 +741,10 @@ final class WallpaperCoordinator {
             let output = self.storage.prepared.appending(path: UUID().uuidString + ".mov")
             defer { try? FileManager.default.removeItem(at: output) }
             _ = try await VideoProcessingService.shared.prepare(url, to: output, lock: true,
-                    minimumDuration: self.preferences.lockMinimumDuration, progress: self.progressHandler)
+                    minimumDuration: request.source.minimumDuration, progress: self.progressHandler)
+            guard try await self.lock.sourceIdentity(url, minimumDuration: request.source.minimumDuration) == request.source else {
+                throw LumaError(String(localized: "The source video changed during preparation. Select it again. Your wallpaper is unchanged."))
+            }
             if let companion = request.companion { try await PlayerCompanion.verify(companion) }
             try Task.checkCancellation()
             guard self.preferences.experiment else { throw CancellationError() }
@@ -712,19 +754,48 @@ final class WallpaperCoordinator {
             self.lockProgress.advance(.prepared)
             self.record(LockStage.prepared.label)
             try await self.runTransaction { progress in
-                try await self.lock.install(prepared: output, approved: request.selection, progress: progress)
+                try await self.lock.install(prepared: output, approved: request.selection, source: request.source, progress: progress)
             }
             self.endLockSetup()
-            self.lockStatus = String(localized: "Installed and verified \(request.wallpaper.title) for \(request.name). Choose Check Wallpaper Player to see if macOS still has the previous video open. You don’t need to install it again.")
-            let notice = VerifiedMovie(message: self.lockStatus, folder: request.folder, companion: request.companion)
-            defer { self.installedNotice = notice }
-            self.record(self.lockStatus)
             request.wallpaper.lastUsed = .now
             self.save()
-            if request.both {
-                self.stopRotation()
-                try await self.apply(request.wallpaper, target: target)
+            try await self.finishInstallation(request.wallpaper, both: request.both, target: target,
+                                              folder: request.folder, companion: request.companion)
+        }
+    }
+
+    /// Check the native reader before an optional desktop transcode. Opening
+    /// the review only inspects the movie. Approval stays in the foreground helper.
+    private func finishInstallation(_ wallpaper: Wallpaper, both: Bool, target: String,
+                                    folder: FileAccess, companion: FileAccess?) async throws {
+        defer { withExtendedLifetime(folder) {} }
+        guard let saved = recovery else { throw LumaError(LockStage.recoveryRequired.label) }
+        busy = String(localized: "Checking the installed lock screen video…")
+        progress = 0
+        if lock.store.majorVersion == 27 {
+            do {
+                try Task.checkCancellation()
+                try await openPlayerReview(saved, companion: companion)
+            } catch is CancellationError {
+                lockStatus = String(localized: "Video installed. Choose Check Wallpaper Player to finish.")
+                throw CancellationError()
+            } catch {
+                record(error.localizedDescription)
+                lockStatus = error.localizedDescription
+                if !both { throw error }
+                // A player handoff error should not prevent desktop playback.
+                showPlaybackSettings()
             }
+        } else {
+            lockStatus = String(localized: "Video installed. Lock screen playback still needs a physical check.")
+            installedNotice = VerifiedMovie(message: lockStatus, folder: folder, companion: companion)
+        }
+        if both {
+            try Task.checkCancellation()
+            busy = String(localized: "Preparing desktop…")
+            progress = 0
+            stopRotation()
+            try await apply(wallpaper, target: target)
         }
     }
 

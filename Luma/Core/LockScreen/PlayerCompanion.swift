@@ -3,7 +3,8 @@ import AppKit
 import Security
 import UniformTypeIdentifiers
 
-/// Preflight only verifies the companion. Only Check Wallpaper Player launches it.
+/// Preflight only verifies the companion. A verified install or manual
+/// player check can open a read-only inspection in the foreground.
 /// A sandboxed caller sends an inspection URL to the verified app explicitly.
 enum PlayerCompanion {
     nonisolated static let identifier = "org.luma.mac.PlayerReview"

@@ -4,6 +4,45 @@ import Testing
 @testable import Luma
 
 struct NativePlaybackTests {
+    @Test func sameInputReviewsInstalledMovieWithoutExchangingIt() async throws {
+        let f = try AerialFixture()
+        defer { f.cleanup() }
+        let engine = f.engine
+        let source = try await engine.sourceIdentity(f.prepared, minimumDuration: 180)
+        try await engine.install(prepared: f.prepared, approved: f.store.selection(), source: source)
+        let installed = try f.store.selection()
+        let identity = try MovieIdentity.read(f.movie)
+        let journal = try Data(contentsOf: f.journal)
+        let reopened = f.engine
+        let existing = try #require(try await reopened.installedMovie(for: source, selected: installed))
+        let request = try await reopened.refreshRequest(for: existing)
+        #expect(request.identity == identity)
+        #expect(try Data(contentsOf: f.journal) == journal)
+        #expect(try MovieIdentity.read(f.movie) == identity)
+        let differentPolicy = LockMovieSource(digest: source.digest, minimumDuration: 0)
+        #expect(try await reopened.installedMovie(for: differentPolicy, selected: installed) == nil)
+        try Data("changed input".utf8).write(to: f.prepared)
+        let changed = try await reopened.sourceIdentity(f.prepared, minimumDuration: 180)
+        #expect(try await reopened.installedMovie(for: changed, selected: installed) == nil)
+        try await reopened.restore(confirmedID: f.id)
+        #expect(try await reopened.installedMovie(for: source, selected: f.store.selection()) == nil)
+    }
+
+    @Test func legacyInstallationNeverGuessesInputOrSkipsConflicts() async throws {
+        let f = try AerialFixture()
+        defer { f.cleanup() }
+        let engine = f.engine
+        let source = try await engine.sourceIdentity(f.prepared, minimumDuration: 180)
+        try await engine.install(prepared: f.prepared, approved: f.store.selection())
+        #expect(try await engine.installedMovie(for: source, selected: f.store.selection()) == nil)
+        try await engine.restore()
+        try await engine.install(prepared: f.prepared, approved: f.store.selection(), source: source)
+        try Data("external change".utf8).write(to: f.movie)
+        let foreign = try f.store.selection()
+        await #expect(throws: LumaError.self) { try await engine.installedMovie(for: source, selected: foreign) }
+        #expect(try Data(contentsOf: f.movie) == Data("external change".utf8))
+    }
+
     @Test func openHandleKeepsDisplacedBytesAcrossInstallAndRestore() async throws {
         let f = try AerialFixture()
         defer { f.cleanup() }
@@ -174,6 +213,21 @@ struct NativePlaybackTests {
             ])
         }
         let stale = player(stagingID: record.stagingID)
+        let inspection = PlayerInspection(request: review, selected: selected, identity: live, player: stale)
+        let retry = try await engine.refreshRequest(for: record)
+        let later = now.addingTimeInterval(60)
+        let retryURL = try #require(retry.reviewURL(now: later))
+        let next = try #require(PlayerReview(retryURL, now: later))
+        #expect(inspection.allowsRetry(next, now: later))
+        #expect(!review.isFresh(at: review.expiration))
+        #expect(!inspection.allowsRetry(review, now: review.expiration))
+        #expect(inspection.allowsRetry(next, now: review.expiration))
+        var unrelated = retry
+        unrelated.stagingID = UUID()
+        let otherURL = try #require(unrelated.reviewURL(now: later))
+        let otherRequest = try #require(PlayerReview(otherURL, now: later))
+        #expect(!inspection.allowsRetry(otherRequest, now: later))
+        #expect(inspection.allowsRetry(otherRequest, now: review.expiration))
         #expect(review.matches(selected, live, stale, now: now))
         #expect(!review.matches(selected, live, player(stagingID: UUID()), now: now))
         #expect(!review.matches(selected, live, stale, now: now.addingTimeInterval(121)))

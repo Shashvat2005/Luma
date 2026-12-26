@@ -119,4 +119,32 @@ struct LibraryTests {
         state.lowPower = true
         #expect(state.shouldPause(prefs))
     }
+
+    @Test func foregroundReconcilesMissedNotificationsAndHonorsPowerPolicy() {
+        var prefs = Preferences()
+        var state = PowerState(sleeping: true, screensOff: true, locked: true, inactive: true)
+        let sleeping = state
+        state.reconcileForeground(onConsole: false, screenLocked: false, displayAwake: true)
+        state.reconcileForeground(onConsole: true, screenLocked: true, displayAwake: true)
+        state.reconcileForeground(onConsole: true, screenLocked: false, displayAwake: false)
+        #expect(state == sleeping)
+        state.reconcileForeground(onConsole: true, screenLocked: false, displayAwake: true)
+        #expect(!state.shouldPause(prefs))
+        state.hot = true
+        state.lowPower = true
+        state.batteryPercent = prefs.batteryLimit
+        state.reconcileForeground(onConsole: true, screenLocked: false, displayAwake: true)
+        #expect(state.pauseReason(prefs) == .thermal)
+        state.hot = false
+        #expect(state.pauseReason(prefs) == .lowPower)
+        state.lowPower = false
+        #expect(state.pauseReason(prefs) == .lowBattery)
+        state.batteryPercent = prefs.batteryLimit + 1
+        #expect(state.pauseReason(prefs) == nil)
+        prefs.pauseBattery = true
+        #expect(state.pauseReason(prefs) == .battery)
+        prefs.paused = true
+        state.batteryPercent = nil
+        #expect(state.pauseReason(prefs) == .manual)
+    }
 }

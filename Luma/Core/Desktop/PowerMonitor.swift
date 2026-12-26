@@ -2,6 +2,24 @@ import AppKit
 import IOKit.ps
 import Observation
 
+nonisolated enum PlaybackPause: Equatable {
+    case manual, sleeping, display, locked, inactive, thermal, lowPower, battery, lowBattery
+
+    var label: String {
+        switch self {
+        case .manual: String(localized: "Paused")
+        case .sleeping: String(localized: "Mac asleep")
+        case .display: String(localized: "Display asleep")
+        case .locked: String(localized: "Screen locked")
+        case .inactive: String(localized: "Inactive session")
+        case .thermal: String(localized: "Cooling down")
+        case .lowPower: String(localized: "Low Power Mode")
+        case .battery: String(localized: "On battery")
+        case .lowBattery: String(localized: "Low battery")
+        }
+    }
+}
+
 nonisolated struct PowerState: Equatable {
     var sleeping = false
     var screensOff = false
@@ -11,13 +29,29 @@ nonisolated struct PowerState: Equatable {
     var hot = false
     var batteryPercent: Int?
 
-    func shouldPause(_ settings: Preferences) -> Bool {
-        if sleeping || screensOff || locked || inactive || hot { return true }
-        if lowPower && (settings.pauseLowPower || settings.mode == .eco) { return true }
+    func pauseReason(_ settings: Preferences) -> PlaybackPause? {
+        if settings.paused { return .manual }
+        if sleeping { return .sleeping }
+        if screensOff { return .display }
+        if locked { return .locked }
+        if inactive { return .inactive }
+        if hot { return .thermal }
+        if lowPower && (settings.pauseLowPower || settings.mode == .eco) { return .lowPower }
         if let batteryPercent {
-            return settings.pauseBattery || settings.mode == .eco || batteryPercent <= settings.batteryLimit
+            if settings.pauseBattery || settings.mode == .eco { return .battery }
+            if batteryPercent <= settings.batteryLimit { return .lowBattery }
         }
-        return false
+        return nil
+    }
+
+    func shouldPause(_ settings: Preferences) -> Bool { pauseReason(settings) != nil }
+
+    mutating func reconcileForeground(onConsole: Bool, screenLocked: Bool, displayAwake: Bool) {
+        guard onConsole, !screenLocked, displayAwake else { return }
+        sleeping = false
+        screensOff = false
+        locked = false
+        inactive = false
     }
 }
 
@@ -40,7 +74,12 @@ final class PowerMonitor {
         observe(workspace, NSWorkspace.sessionDidBecomeActiveNotification) { $0.state.inactive = false }
         let distributed = DistributedNotificationCenter.default()
         observe(distributed, .init("com.apple.screenIsLocked")) { $0.state.locked = true }
-        observe(distributed, .init("com.apple.screenIsUnlocked")) { $0.state.locked = false }
+        observe(distributed, .init("com.apple.screenIsUnlocked")) {
+            $0.state.locked = false
+            $0.reconcileForeground()
+        }
+        observe(.default, NSApplication.didBecomeActiveNotification) { $0.reconcileForeground() }
+        observe(workspace, NSWorkspace.activeSpaceDidChangeNotification) { $0.occlusionChanged?() }
         observe(.default, ProcessInfo.thermalStateDidChangeNotification) { _ in }
         observe(.default, .NSProcessInfoPowerStateDidChange) { _ in }
         observe(.default, NSApplication.didChangeScreenParametersNotification) { $0.screensChanged?() }
@@ -66,6 +105,28 @@ final class PowerMonitor {
         observers.removeAll()
         if let source { CFRunLoopSourceInvalidate(source) }
         source = nil
+    }
+
+    /// Recover from missed sleep/session notifications when the user returns.
+    /// An ordinary background power update cannot clear a lock or sleep flag.
+    private func reconcileForeground() {
+        guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return }
+        let active = session[kCGSessionOnConsoleKey] as? Bool == true &&
+            session[kCGSessionLoginDoneKey] as? Bool == true
+        let awake = NSScreen.screens.contains { screen in
+            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber else {
+                return false
+            }
+            return CGDisplayIsAsleep(number.uint32Value) == 0 && CGDisplayIsActive(number.uint32Value) != 0
+        }
+        state.reconcileForeground(onConsole: active, screenLocked: session["CGSSessionScreenIsLocked"] as? Bool == true,
+                                  displayAwake: awake)
+    }
+
+    func userRequestedPlayback() {
+        // A long Set Both export may finish while the screen is locked.
+        if NSApp.isActive { reconcileForeground() }
+        refresh()
     }
 
     private func observe(_ center: NotificationCenter, _ name: Notification.Name,

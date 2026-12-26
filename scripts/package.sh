@@ -29,16 +29,26 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/image"
 ditto "$app" "$work/image/Luma.app"
 ln -s /Applications "$work/image/Applications"
+# Finder layout contains only window settings and positions for the three items.
+cp scripts/InstallerLayout.dsstore "$work/image/.DS_Store"
 xcrun swiftc -O -swift-version 6 -target arm64-apple-macos26.0 -D LUMA_STANDALONE \
-    Luma/Core/LockScreen/*.swift Tools/Recover.swift -o "$work/image/luma-recover"
+    Luma/Core/LockScreen/*.swift Tools/Recover.swift -o "$work/luma-recover"
 xcrun swiftc -O -swift-version 6 -target arm64-apple-macos26.0 -D LUMA_STANDALONE \
-    Luma/Core/LockScreen/*.swift Tools/Player.swift -o "$work/image/luma-player"
-"$work/image/luma-player" --help
+    Luma/Core/LockScreen/*.swift Tools/Player.swift -o "$work/luma-player"
+"$work/luma-player" --help
+"$work/luma-recover" --help
 host="$work/image/Luma.app"
 embedded="$host/Contents/Helpers/Luma Player.app"
 companion="$work/image/Luma Player.app"
 authority=$(codesign -dv --verbose=2 "$app" 2>&1 | awk -F'Authority=' '/^Authority=/ && !seen++ {print $2}')
 if (( localBuild )); then
+    # Only the local packaging path owns the staged host signature. Leave
+    # pre-signed inputs intact. Keep the rescue tool runnable without the UI.
+    guides="$host/Contents/Resources/Guides"
+    mkdir -p "$guides"
+    cp docs/instructions.md docs/RECOVERY.md docs/PLAYER.md LICENSE "$guides/"
+    codesign --force --options runtime --sign - --identifier org.luma.local.Recover "$work/luma-recover"
+    cp "$work/luma-recover" "$host/Contents/Helpers/luma-recover"
     # Xcode can grant debugger access even for an ad hoc Release build.
     # Preserve the sandbox and file grants. Only edit the staged signatures.
     codesign -d --entitlements - --xml "$host" > "$work/host.plist"
@@ -98,6 +108,8 @@ for key in com.apple.security.app-sandbox com.apple.security.files.user-selected
     [[ "$(/usr/libexec/PlistBuddy -c "Print :$key" "$work/verified.plist")" == true ]]
 done
 if (( localBuild )); then
+    codesign --verify --strict "$host/Contents/Helpers/luma-recover"
+    test -s "$host/Contents/Resources/Guides/instructions.md"
     for bundle in "$host" "$companion"; do
         codesign -d --entitlements - --xml "$bundle" > "$work/entitlements.plist"
         if [[ -s "$work/entitlements.plist" ]]; then
@@ -112,8 +124,8 @@ fi
 for sample in Solstice Glacier "Violet Tide"; do
     test -s "$host/Contents/Resources/$sample.mov"
 done
-cp docs/instructions.md docs/RECOVERY.md docs/PLAYER.md LICENSE "$work/image/"
-test -s "$work/image/instructions.md"
+items=("$work/image"/*(N))
+[[ ${#items} == 3 && -d "$host" && -d "$companion" && "$(readlink "$work/image/Applications")" == /Applications ]]
 hdiutil create -quiet -volname Luma -srcfolder "$work/image" -format UDZO "$work/Luma.dmg"
 hdiutil verify "$work/Luma.dmg"
 ditto "$work/image/Luma.app" "$work/Luma.app"
@@ -124,5 +136,5 @@ done
 mv "$work/Luma.app" "$output/Luma.app"
 ditto "$companion" "$output/Luma Player.app"
 mv "$work/Luma.dmg" "$output/Luma.dmg"
-cp "$work/image/luma-recover" "$work/image/luma-player" "$output/"
+cp "$work/luma-recover" "$work/luma-player" "$output/"
 shasum -a 256 "$output/Luma.dmg"

@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.0-beta.3 — 26 December 2026
+
+- Drag Luma and Luma Player onto the Applications shortcut. The installer keeps the offline guide, license and recovery tool inside Luma. Open **Help → Lock Screen Guide** after installation.
+- Check the native player after a verified installation on macOS 27, before desktop conversion. Reuse verified installations from this build when the input and repeat policy match. Expired reviews allow a new check. Restarting the player still requires explicit approval.
+- Recover stalled desktop playback, recreate a player on manual reapplication, reconcile missed session events and show why playback paused.
+- Fix the desktop export timing that caused a 60 fps input to fail Balanced validation. See the [beta 3 release report](docs/RELEASE-1.0.0-beta.3.md).
+
 ## v1.0.0-beta.2 — 21 December 2026
 
 - Recognize a reselected macOS 27 aerial when the desktop and screen saver independently select the same movie. Reject conflicting settings and require a fresh review if the screen saver mode changes.

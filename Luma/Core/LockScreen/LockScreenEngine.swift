@@ -9,6 +9,13 @@ nonisolated struct DisplacedMovie: Codable, Equatable, Sendable {
     let identity: MovieIdentity
 }
 
+/// Identity of the input and preparation policy, independent of container
+/// timestamps and other differences between two encodes of the same video.
+nonisolated struct LockMovieSource: Codable, Equatable, Sendable {
+    let digest: String
+    let minimumDuration: Double
+}
+
 nonisolated struct WallpaperBackup: Codable, Sendable {
     enum Phase: String, Codable { case installing, installed, restoring, restored }
     let id: UUID
@@ -19,6 +26,8 @@ nonisolated struct WallpaperBackup: Codable, Sendable {
     var stagingID: UUID
     // A missing history is valid for original installations.
     var displaced: [DisplacedMovie]?
+    // Earlier journals can still be restored but cannot prove an input match.
+    var source: LockMovieSource?
 }
 
 /// The app and standalone recovery tool share these exact checks and paths.
@@ -37,6 +46,19 @@ actor LockScreenEngine {
     }
 
     func inspect() throws -> AerialDiagnostics { try store.inspect() }
+
+    func sourceIdentity(_ url: URL, minimumDuration: Double) throws -> LockMovieSource {
+        try LockMovieSource(digest: Files.digest(url), minimumDuration: minimumDuration)
+    }
+
+    /// This is only a routing decision. The player handoff independently audits
+    /// the original, selection, installed digest, journal and temporal layers.
+    func installedMovie(for source: LockMovieSource, selected: AerialSelection) throws -> WallpaperBackup? {
+        guard let saved = try record(), saved.phase == .installed,
+              saved.id == selected.id, saved.source == source else { return nil }
+        guard saved.replacement == selected.sha256 else { throw conflict }
+        return saved
+    }
 
     func record() throws -> WallpaperBackup? {
         guard fm.fileExists(atPath: journal.path) else { return nil }
@@ -90,7 +112,8 @@ actor LockScreenEngine {
 
     typealias Progress = @Sendable (LockStage) -> Void
 
-    func install(prepared: URL, approved: AerialSelection, progress: Progress = { _ in }) throws {
+    func install(prepared: URL, approved: AerialSelection, source: LockMovieSource? = nil,
+                 progress: Progress = { _ in }) throws {
         guard fm.isWritableFile(atPath: store.videos.path) else {
             throw LumaError(String(localized: "No write access to aerials/videos. Select the com.apple.wallpaper folder again."))
         }
@@ -123,7 +146,7 @@ actor LockScreenEngine {
             }
             progress(.backupVerified)
             var entry = WallpaperBackup(id: selection.id, original: original, previous: selection.sha256,
-                                        replacement: digest, phase: .installing, stagingID: UUID())
+                                        replacement: digest, phase: .installing, stagingID: UUID(), source: source)
             if let old, old.id == entry.id, old.original == original {
                 entry.displaced = old.displaced
             }

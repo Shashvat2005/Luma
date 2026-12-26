@@ -25,16 +25,15 @@ final class PlayerDelegate: NSObject, NSApplicationDelegate {
         guard urls.count == 1, let first = urls.first else { return }
         review.inspect(first)
         application.activate()
+        if let window = application.windows.first(where: { $0.canBecomeMain }) {
+            if window.isMiniaturized { window.deminiaturize(nil) }
+            window.makeKeyAndOrderFront(nil)
+        }
     }
 }
 
-private struct Snapshot: Sendable {
-    let request: PlayerReview
-    let selected: AerialSelection
-    let identity: MovieIdentity
-    let player: AerialPlayer
-
-    static func read(_ request: PlayerReview) throws -> Self {
+private extension PlayerInspection {
+    nonisolated static func read(_ request: PlayerReview) throws -> Self {
         let store = PlayerTool.store
         let selected = try store.selection()
         let identity = try MovieIdentity.read(selected.movie)
@@ -52,28 +51,53 @@ final class ReviewModel {
     private(set) var title = String(localized: "Check your lock screen video")
     private(set) var detail = String(localized: "Open Luma → Settings → Lock Screen and choose Check Wallpaper Player.")
     private(set) var busy = false
-    private var pending: Snapshot?
+    private var pending: PlayerInspection?
     var canRestart: Bool { pending != nil && !busy }
+    var challenge: UUID? { pending?.request.challenge }
+
+    func expireWhenDue() async {
+        guard let request = pending?.request else { return }
+        while request.isFresh(at: .now) {
+            do {
+                try await Task.sleep(for: .seconds(max(0, request.expiration.timeIntervalSinceNow)))
+            } catch { return }
+        }
+        guard pending?.request == request else { return }
+        expire()
+    }
+
+    private func expire() {
+        pending = nil
+        title = String(localized: "Player check expired")
+        detail = String(localized: "Choose Check Wallpaper Player again in Luma. Your movie is installed. Nothing was restarted.")
+    }
 
     func inspect(_ url: URL) {
-        // A second URL must never change the target under a visible approval.
-        guard !busy, pending == nil else { return }
+        guard !busy else { return }
+        if let pending, !pending.request.isFresh(at: .now) { expire() }
         guard let request = PlayerReview(url) else {
+            guard pending == nil else { return }
             title = String(localized: "Start a new check")
             detail = String(localized: "This check is invalid or expired. Return to Luma and choose Check Wallpaper Player.")
             return
         }
+        let previous = pending
+        guard previous?.allowsRetry(request) != false else { return }
+        pending = nil
         busy = true
         title = String(localized: "Checking the open video…")
         detail = String(localized: "Your wallpaper and backup stay in place.")
         Task {
             defer { busy = false }
             do {
-                let snapshot = try await Task.detached { try Snapshot.read(request) }.value
+                let snapshot = try await Task.detached { try PlayerInspection.read(request) }.value
                 let player = snapshot.player
                 if player.state(movie: snapshot.selected.movie, identity: snapshot.identity) == .current {
                     finish(request, restarted: false)
                     return
+                }
+                if let previous, previous.player != player {
+                    throw LumaError(String(localized: "The wallpaper player changed. Start a new check in Luma. Nothing was restarted."))
                 }
                 guard ProcessInfo.processInfo.operatingSystemVersion.majorVersion == 27,
                       let pair = player.refreshTargets(movie: snapshot.selected.movie, identity: snapshot.identity) else {
@@ -88,6 +112,7 @@ final class ReviewModel {
 
     func approveOnce() {
         guard let snapshot = pending, !busy else { return }
+        guard snapshot.request.isFresh(at: .now) else { expire(); return }
         pending = nil
         busy = true
         title = String(localized: "Waiting for macOS to reopen the video…")
@@ -139,5 +164,6 @@ private struct PlayerWindow: View {
         }
         .padding(24)
         .frame(width: 440)
+        .task(id: review.challenge) { await review.expireWhenDue() }
     }
 }

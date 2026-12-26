@@ -80,6 +80,15 @@ struct LumaApp: App {
                 LibraryLink(model: model, settings: true)
                     .keyboardShortcut(",")
             }
+            CommandGroup(after: .help) {
+                if let url = Bundle.main.url(forResource: "instructions", withExtension: "md", subdirectory: "Guides") {
+                    Button("Lock Screen Guide") {
+                        if !NSWorkspace.shared.open(url) {
+                            NSWorkspace.shared.activateFileViewerSelecting([url])
+                        }
+                    }
+                }
+            }
         }
         MenuBarExtra(isInserted: $model.preferences.menuBar) {
             PlaybackMenu(model: model)
@@ -143,6 +152,9 @@ struct PlaybackMenu: View {
 
     var body: some View {
         if let current = model.current { Text(current.title) } else { Text("System wallpaper") }
+        if let reason = model.pauseReason, reason != .manual, model.current != nil {
+            Text("Paused · \(reason.label)")
+        }
         Button(model.preferences.paused ? LocalizedStringResource("Resume") : LocalizedStringResource("Pause")) {
             model.preferences.paused.toggle()
         }

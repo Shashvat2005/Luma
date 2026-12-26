@@ -1,5 +1,19 @@
 # Luma development handoff
 
+## 26 December 2026 · v1.0.0-beta.3 · Build 4
+
+The native renderer retained a previous, unlinked aerial after installation on macOS 27.0.1. After a later replacement and renderer relaunch, the owner confirmed custom playback. Read-only checks matched the open movie, installed digest and original backup. Reinstalling is unnecessary to refresh the renderer. The new build opens a read-only review before any desktop export. Explicit restart approval remains mandatory. New journals record source identity and repeat settings to avoid duplicate exchanges. Beta 2 journals stay recoverable.
+
+The intermittent desktop freeze was not observed live. Reapplying a video previously reused a stalled queue. Manual application now recreates it. Active desktops retry a stopped media clock, bound failed queue rebuilds and report pause reasons. Foreground events reconcile missed session notifications. The 60 fps Balanced export failure was reproduced with a local fixture and fixed by specifying the composition frame timing.
+
+Xcode Debug and local Release builds passed during playback development. The isolated non-UI run passed 63 Swift Testing functions across six suites. A paused AVQueuePlayer resumed automatically in the integration test. The 60 fps fixture verified Eco, Balanced and Quality behavior. A read-only check of the test package and previous GitHub download showed identical recovery audits. See [the release report](docs/RELEASE-1.0.0-beta.3.md) for package details.
+
+Next, check the new player review and its expiry on a disposable account, then verify two locks, a sleep and wake cycle, and restoration. Test longer battery operation and export the session log if the desktop stops unexpectedly. No live approval carries forward.
+
+## 24 December 2026 · Recovery across builds
+
+A local GitHub installation made over a team-signed development replacement backed up the earlier custom movie. With owner approval the two journals were verified and restored newest first. The original Apple movie matched its backup and the renderer reopened it. A temporary two-container fixture reproduced the stale reader, refused out-of-order recovery and verified another install and restore after preserving the completed record. Restore before changing signing identities.
+
 ## 21 December 2026 · v1.0.0-beta.2 · Build 3
 
 The owner confirmed that playback works after the Dubai Skyline follow-up. No further wallpaper exchange, process restart or recovery action was requested. Keep the working team-signed Xcode installation when testing in that sandbox.
